@@ -1,0 +1,475 @@
+import ArgumentParser
+import ChronoExplorerCore
+import ChronoOpenSwiftUIRenderer
+import CoreGraphics
+import Foundation
+
+@main
+struct ChronoExplorerCLI: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "chrono-explorer",
+        abstract: "Discover, inspect, unpack, and render Widget & View archives (.chrono-timeline, .chrono-relevance, .snapshot, chrono.sql) with OpenSwiftUI.",
+        version: "0.1.0",
+        subcommands: [
+            DiscoverCommand.self,
+            InspectCommand.self,
+            AttachmentsCommand.self,
+            RenderCommand.self,
+            SampleCommand.self,
+        ],
+        defaultSubcommand: DiscoverCommand.self
+    )
+}
+
+// MARK: - discover
+
+struct DiscoverCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "discover",
+        abstract: "Auto-discover Chrono containers, SQLite descriptors, and widget archives across Simulators and macOS."
+    )
+
+    @Option(name: .shortAndLong, help: "Filter widget kinds or bundle identifiers by case-insensitive substring.")
+    var filter: String?
+
+    @Flag(name: .long, help: "Emit JSON summary output.")
+    var json: Bool = false
+
+    func run() throws {
+        let groups = ChronoDiscoveryService.discoverAll()
+        let needle = filter?.lowercased()
+
+        if json {
+            struct JSONSource: Codable {
+                var id: String
+                var name: String
+                var subtitle: String
+                var descriptorCount: Int
+                var widgets: [JSONWidget]
+            }
+            struct JSONWidget: Codable {
+                var kind: String
+                var displayName: String?
+                var extensionBundleIdentifier: String?
+                var artifactCount: Int
+                var files: [String]
+            }
+
+            let payload: [JSONSource] = groups.compactMap { group in
+                let widgets: [JSONWidget] = group.widgetGroups.compactMap { wg in
+                    if let needle {
+                        let hay = "\(wg.widgetKind) \(wg.displayName ?? "") \(wg.extensionBundleIdentifier ?? "")".lowercased()
+                        if !hay.contains(needle) { return nil }
+                    }
+                    return JSONWidget(
+                        kind: wg.widgetKind,
+                        displayName: wg.displayName,
+                        extensionBundleIdentifier: wg.extensionBundleIdentifier,
+                        artifactCount: wg.items.count,
+                        files: wg.items.map(\.fileURL.path)
+                    )
+                }
+                if needle != nil && widgets.isEmpty { return nil }
+                return JSONSource(
+                    id: group.id,
+                    name: group.name,
+                    subtitle: group.subtitle,
+                    descriptorCount: group.databaseSummary?.descriptors.count ?? 0,
+                    widgets: widgets
+                )
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(payload)
+            print(String(decoding: data, as: UTF8.self))
+            return
+        }
+
+        if groups.isEmpty {
+            print("No Simulator or local macOS Chrono containers found.")
+            return
+        }
+
+        var totalFiles = 0
+        for group in groups {
+            let matchingWidgets = group.widgetGroups.filter { wg in
+                guard let needle else { return true }
+                let hay = "\(wg.widgetKind) \(wg.displayName ?? "") \(wg.extensionBundleIdentifier ?? "")".lowercased()
+                return hay.contains(needle)
+            }
+            if needle != nil && matchingWidgets.isEmpty { continue }
+
+            let groupCount = matchingWidgets.reduce(0) { $0 + $1.items.count }
+            totalFiles += groupCount
+            print("[\(group.name)] \(group.subtitle) — \(matchingWidgets.count) widget kinds, \(groupCount) artifacts")
+            if let db = group.databaseSummary {
+                print("  chrono.sql: \(db.extensions.count) extensions, \(db.descriptors.count) descriptors, \(db.configuredWidgets.count) configured widgets")
+            }
+            for wg in matchingWidgets.prefix(25) {
+                let title = wg.displayName.map { "\(wg.widgetKind) (\($0))" } ?? wg.widgetKind
+                let ext = wg.extensionBundleIdentifier.map { " [\($0)]" } ?? ""
+                let counts = Dictionary(grouping: wg.items, by: \.artifactKind)
+                    .map { "\($0.value.count) \($0.key.rawValue.lowercased())" }
+                    .sorted()
+                    .joined(separator: ", ")
+                print("  • \(title)\(ext): \(counts)")
+            }
+            if matchingWidgets.count > 25 {
+                print("  … and \(matchingWidgets.count - 25) more widget kinds (use --filter to narrow)")
+            }
+            print("")
+        }
+        print("Total matched artifacts: \(totalFiles)")
+    }
+}
+
+// MARK: - inspect
+
+struct InspectCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "inspect",
+        abstract: "Inspect a .chrono-timeline archive, .chrono-relevance plist, .snapshot ATX image, or chrono.sql database."
+    )
+
+    @Argument(help: "Path to the file to inspect.")
+    var path: String
+
+    @Option(name: .shortAndLong, help: "Inspect a specific state index in detail.")
+    var state: Int?
+
+    @Flag(name: .long, help: "Print the DisplayList Protobuf node hierarchy.")
+    var displayList: Bool = false
+
+    func run() async throws {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ValidationError("File does not exist: \(url.path)")
+        }
+
+        let ext = url.pathExtension.lowercased()
+        if ext == "sql" || ext == "sqlite" {
+            let db = try ChronoDatabaseReader.readDatabase(at: url)
+            print("SQLite Chrono Database: \(url.lastPathComponent)")
+            print("Extensions: \(db.extensions.count)")
+            print("Descriptors: \(db.descriptors.count)")
+            print("Configured Widgets: \(db.configuredWidgets.count)")
+            print("Host Configs: \(db.hostConfigCount)")
+            print("Push Subscriptions: \(db.pushSubscriptionCount)\n")
+            for desc in db.descriptors.prefix(40) {
+                print("  [\(desc.descriptorTypeName)] \(desc.kind ?? "(nil)") — \(desc.displayName ?? "(no title)") (\(desc.cleanBundleIdentifier))")
+                if let details = desc.widgetDescription, !details.isEmpty {
+                    print("    \(details)")
+                }
+            }
+            return
+        }
+
+        if ext == "snapshot" {
+            guard let snap = ChronoSnapshotBitmapLoader.loadSnapshot(at: url) else {
+                throw ValidationError("Unable to decode snapshot image at \(url.path)")
+            }
+            let metrics = ChronoFilenameMetrics.parse(filename: url.lastPathComponent)
+            print("Snapshot Bitmap: \(url.lastPathComponent)")
+            print("UTType: \(snap.utType ?? "unknown")")
+            print("Pixel Dimensions: \(snap.pixelWidth) × \(snap.pixelHeight)")
+            if let fam = metrics.family { print("Family: \(fam)") }
+            if let pt = metrics.size { print(String(format: "Point Size: %.1f × %.1f pt", pt.width, pt.height)) }
+            if let cr = metrics.cornerRadius { print(String(format: "Corner Radius: %.1f pt", cr)) }
+            return
+        }
+
+        if ext == "chrono-relevance" {
+            let data = try Data(contentsOf: url)
+            let plist = try KeyedArchiveInspector.decodePlist(from: data, resolveKeyedArchives: true)
+            print("Chrono Relevance Archive: \(url.lastPathComponent)")
+            print(plist.prettyPrinted())
+            return
+        }
+
+        let (archive, allDiagnostics) = try await MainActor.run {
+            let session = try ChronoArchiveSession(contentsOf: url)
+            let diags = (0..<session.stateCount).map { session.diagnostics(forState: $0) }
+            return (session.binaryArchive, diags)
+        }
+
+        print("Archive: \(url.lastPathComponent)")
+        print(String(format: "Magic: 0x%08X  |  Size: %d bytes  |  Attachments: %d", archive.magic, archive.fileSize, archive.attachments.count))
+        print("Archive UUID: \(archive.metadata.archiveID.uuidString)")
+        print("Major Version: \(archive.metadata.majorVersion)  |  Deployment: \(archive.metadata.deploymentVersion.map(String.init) ?? "default")")
+        print("States: \(archive.stateCount) (\(archive.uniqueStateAttachmentCount) unique state attachments)")
+        if let metrics = archive.filenameMetrics {
+            var parts: [String] = []
+            if let f = metrics.family { parts.append("family=\(f)") }
+            if let s = metrics.size { parts.append(String(format: "size=%.1f×%.1f", s.width, s.height)) }
+            if let r = metrics.cornerRadius { parts.append(String(format: "radius=%.1f", r)) }
+            if !parts.isEmpty {
+                print("Filename Metrics: \(parts.joined(separator: ", "))")
+            }
+        }
+        if !archive.allFactoryIDs.isEmpty {
+            print("Archivable Factories: \(archive.allFactoryIDs.joined(separator: ", "))")
+        }
+
+        if let aux = archive.auxiliaryData {
+            print("\n--- Widget Auxiliary Metadata ---")
+            if let w = aux.widget {
+                print("Widget Kind: \(w.kind ?? "unknown")  |  Family: \(w.familyName ?? "unknown")  |  Has Intent: \(w.hasIntent)")
+            }
+            if let extInfo = aux.extensionBundle {
+                print("Extension Bundle: \(extInfo.extensionBundleIdentifier ?? "unknown") (v\(extInfo.version ?? "?"))")
+                if let container = extInfo.containerBundleIdentifier {
+                    print("Container App: \(container)")
+                }
+            }
+            if let sys = aux.systemVersion {
+                print("System SDK: \(sys.platformName) \(sys.formattedSDK ?? "?")")
+            }
+            if let created = aux.creationDate {
+                print("Created: \(ISO8601DateFormatter().string(from: created))")
+            }
+            print("Timeline Entries (\(aux.entries.count)):")
+            for entry in aux.entries {
+                print("  [\(entry.index)] \(entry.formattedDate)")
+            }
+            let multiAxes = aux.multiValuedAxes
+            if !multiAxes.isEmpty {
+                print("Environment Axes (\(aux.environmentPermutationCount) permutations per entry):")
+                for axis in multiAxes {
+                    print("  • \(axis.key): \(axis.displayValues.joined(separator: " | "))")
+                }
+            }
+        }
+
+        let stateIndices: [Int]
+        if let requested = state {
+            guard (0..<archive.stateCount).contains(requested) else {
+                throw ValidationError("State \(requested) out of bounds (0..<\(archive.stateCount))")
+            }
+            stateIndices = [requested]
+        } else {
+            stateIndices = Array(0..<archive.stateCount)
+        }
+
+        print("\n--- States (\(stateIndices.count)) ---")
+        for idx in stateIndices {
+            let diag = allDiagnostics[idx]
+            let coord = archive.auxiliaryData?.stateCoordinates[safe: idx]
+            let viewMeta = archive.auxiliaryData?.viewMetadata[safe: idx]
+            let attIdx = archive.metadata.stateAttachments[idx]
+            let label = coord?.summaryLabel ?? "State #\(idx)"
+            let status = diag.decodeError.map { "ERROR: \($0)" } ?? "OK"
+            var flags: [String] = []
+            if diag.containsInteractiveControls || viewMeta?.containsInteractiveControls == true { flags.append("interactive") }
+            if diag.containsPrivacySensitive || viewMeta?.containsPrivacyRedactions == true { flags.append("privacy") }
+            if diag.containsForegroundLayers || viewMeta?.supportsForeground == true { flags.append("foreground") }
+            if let urlStr = viewMeta?.url { flags.append("url=\(urlStr)") }
+            let flagSuffix = flags.isEmpty ? "" : " [\(flags.joined(separator: ", "))]"
+            print(String(
+                format: "  #%02d (att#%d, %.0f×%.0f) %@ — %@%@",
+                idx,
+                attIdx,
+                diag.resolvedSize.width,
+                diag.resolvedSize.height,
+                label,
+                status,
+                flagSuffix
+            ))
+
+            if displayList, let inspected = archive.inspectedStates[idx] {
+                for node in inspected.rootNodes {
+                    for line in node.prettyOutline(indent: 2).split(separator: "\n", omittingEmptySubsequences: false) {
+                        print(line)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - attachments
+
+struct AttachmentsCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "attachments",
+        abstract: "List, decode, hex-dump, or extract raw attachments from a 0xD1561A71 archive."
+    )
+
+    @Argument(help: "Path to the archive file.")
+    var path: String
+
+    @Option(name: .shortAndLong, help: "Inspect or export a single attachment index.")
+    var index: Int?
+
+    @Flag(name: .long, help: "Print hex dump of the selected attachment.")
+    var hex: Bool = false
+
+    @Option(name: .shortAndLong, help: "Write the selected attachment's raw bytes to an output file.")
+    var output: String?
+
+    func run() throws {
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        let archive = try ChronoBinaryArchive(contentsOf: url)
+
+        if let index {
+            guard archive.attachments.indices.contains(index) else {
+                throw ValidationError("Attachment index \(index) out of range (0..<\(archive.attachments.count)).")
+            }
+            let att = archive.attachments[index]
+            if let output {
+                let outURL = URL(fileURLWithPath: (output as NSString).expandingTildeInPath)
+                try att.data.write(to: outURL, options: .atomic)
+                print("Wrote attachment #\(index) (\(att.size) bytes, \(att.kind.label)) to \(outURL.path)")
+                return
+            }
+            print("Attachment #\(att.index): \(att.kind.label)")
+            print(String(format: "Offset: 0x%06llX (%llu)  |  Size: %llu bytes\n", att.offset, att.offset, att.size))
+            if !hex, let preview = att.decodedTextPreview() {
+                print(preview)
+            } else {
+                print(att.hexDump(maxBytes: 2048))
+            }
+            return
+        }
+
+        print("Attachments in \(url.lastPathComponent) (\(archive.attachments.count) total):")
+        for att in archive.attachments {
+            print(String(
+                format: "  #%02d  offset=0x%06llX  size=%7llu B  %@",
+                att.index,
+                att.offset,
+                att.size,
+                att.kind.label
+            ))
+        }
+    }
+}
+
+// MARK: - render
+
+struct RenderCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "render",
+        abstract: "Render one or all archived view states of a .chrono-timeline file to PNG using OpenSwiftUI."
+    )
+
+    @Argument(help: "Path to the .chrono-timeline or OpenSwiftUI archive file.")
+    var path: String
+
+    @Option(name: .shortAndLong, help: "State index to render (default: 0).")
+    var state: Int = 0
+
+    @Flag(name: .long, help: "Render every state into the output directory.")
+    var allStates: Bool = false
+
+    @Option(name: .long, help: "Rasterization scale factor (default: 2.0).")
+    var scale: Double = 2.0
+
+    @Flag(name: .long, help: "Render with Dark appearance environment.")
+    var dark: Bool = false
+
+    @Flag(name: .long, help: "Apply privacy redaction environment.")
+    var redacted: Bool = false
+
+    @Flag(name: .long, help: "Hide tagged removable widget background layer.")
+    var hideBackground: Bool = false
+
+    @Option(name: .shortAndLong, help: "Output PNG file path (or output directory when --all-states is set).")
+    var output: String
+
+    func run() async throws {
+        let inputURL = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        let outURL = URL(fileURLWithPath: (output as NSString).expandingTildeInPath)
+        let renderAll = allStates
+        let requestedState = state
+        let renderScale = scale
+        let forceDark = dark
+        let forceRedacted = redacted
+        let forceHideBG = hideBackground
+
+        try await MainActor.run {
+            let session = try ChronoArchiveSession(contentsOf: inputURL)
+
+            if renderAll {
+                try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
+                for idx in 0..<session.stateCount {
+                    let coord = session.binaryArchive.auxiliaryData?.stateCoordinates[safe: idx]
+                    let autoDark = forceDark || (coord?.summaryLabel.lowercased().contains("dark") == true)
+                    let config = ChronoRenderConfiguration(
+                        stateIndex: idx,
+                        isDarkAppearance: autoDark,
+                        isPrivacyRedacted: forceRedacted,
+                        hideRemovableBackground: forceHideBG
+                    )
+                    let bitmap = try session.renderBitmap(configuration: config, scale: CGFloat(renderScale))
+                    let fileURL = outURL.appendingPathComponent(String(format: "state-%02d.png", idx))
+                    try bitmap.pngData.write(to: fileURL, options: .atomic)
+                }
+                print("Rendered \(session.stateCount) states to \(outURL.path)")
+                return
+            }
+
+            guard (0..<session.stateCount).contains(requestedState) else {
+                throw ValidationError("State index \(requestedState) out of bounds (0..<\(session.stateCount)).")
+            }
+
+            let coord = session.binaryArchive.auxiliaryData?.stateCoordinates[safe: requestedState]
+            let autoDark = forceDark || (coord?.summaryLabel.lowercased().contains("dark") == true)
+            let config = ChronoRenderConfiguration(
+                stateIndex: requestedState,
+                isDarkAppearance: autoDark,
+                isPrivacyRedacted: forceRedacted,
+                hideRemovableBackground: forceHideBG
+            )
+            let bitmap = try session.renderBitmap(configuration: config, scale: CGFloat(renderScale))
+            try FileManager.default.createDirectory(
+                at: outURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try bitmap.pngData.write(to: outURL, options: .atomic)
+            print(String(
+                format: "Rendered state #%d (%d×%d px @ %.1fx) to %@",
+                requestedState,
+                bitmap.cgImage.width,
+                bitmap.cgImage.height,
+                renderScale,
+                outURL.path
+            ))
+        }
+    }
+}
+
+// MARK: - sample
+
+struct SampleCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "sample",
+        abstract: "Generate a sample multi-entry .chrono-timeline file using OpenSwiftUI._ArchivedViewHost."
+    )
+
+    @Option(name: .shortAndLong, help: "Output file or directory path.")
+    var output: String
+
+    func run() async throws {
+        let targetURL = URL(fileURLWithPath: (output as NSString).expandingTildeInPath)
+        let finalURL: URL = try await MainActor.run {
+            if targetURL.pathExtension == "chrono-timeline" {
+                try FileManager.default.createDirectory(
+                    at: targetURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                let data = try ChronoSampleArchiveBuilder.makeSampleTimelineArchiveData()
+                try data.write(to: targetURL, options: .atomic)
+                return targetURL
+            } else {
+                return try ChronoSampleArchiveBuilder.writeSampleTimelineArchive(to: targetURL)
+            }
+        }
+        print("Generated sample OpenSwiftUI widget archive at: \(finalURL.path)")
+    }
+}
+
+extension Array {
+    fileprivate subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
+    }
+}

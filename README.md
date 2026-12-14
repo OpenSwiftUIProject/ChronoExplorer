@@ -1,0 +1,40 @@
+# ChronoExplorer
+
+A native macOS application and command-line tool for discovering, inspecting, unpacking, and rendering Widget and View archives (`.chrono-timeline`, `.chrono-controls`, `.chrono-relevance`, `.snapshot`, and `chrono.sql`) powered by `OpenSwiftUI`.
+
+## Capabilities
+
+- **Auto-Discovery**: Scans iOS Simulator `chronod` containers (`SystemData/com.apple.chrono/{timelines,placeholders,snapshots,controls,relevance}`), `snapshot-cache` ATX bitmaps (`.snapshot`), `chrono.sql` descriptor databases, and local macOS Chrono caches.
+- **Live OpenSwiftUI Rendering**: Hosts archived views directly through `OpenSwiftUI._ArchivedViewStates`, `_ArchivedView`, `NSHostingView`, and `ImageRenderer`, with compatibility decoders for `WidgetKit` and `SwiftUI` archivable modifiers and views.
+- **Timeline & Environment Matrix Controls**: Scrubs across timeline entries and archived environment permutations (`colorScheme`, `widgetRenderScheme`, `redactionReasons`, Dynamic Type) and supports side-by-side comparison against cached `.snapshot` ATX bitmaps.
+- **Deep Binary & AST Inspection**: Unpacks the `0xD1561A71` attachment table, inspects recursive `DisplayList` Protobuf node trees, resolves `NSKeyedArchiver` UID object graphs (`CHSWidget`, `CHSWidgetDescriptor`, relevance payloads), and exports raw attachments or rendered PNG snapshots.
+- **Sample Archive Synthesis**: Generates multi-entry, multi-appearance `.chrono-timeline` archives using `OpenSwiftUI._ArchivedViewHost` to validate end-to-end production and consumption.
+
+## Project Structure
+
+| Component | Path | Description |
+| --- | --- | --- |
+| `ChronoExplorerCore` | `Sources/ChronoExplorerCore` | Binary `0xD1561A71` archive parser, `DisplayList` Protobuf tree inspector, `NSKeyedArchiver` plist resolver, `auxiliaryData` matrix mapper, `.snapshot` ATX loader, and SQLite / Simulator discovery. |
+| `ChronoOpenSwiftUIRenderer` | `Sources/ChronoOpenSwiftUIRenderer` | `OpenSwiftUI` archive session, compatibility decoders, `NSHostingView` stage bridge, `ImageRenderer` PNG exporter, and sample archive builder. |
+| `ChronoExplorerApp` | `App/Sources`, `App/Resources` | Native macOS GUI (`org.openswiftuiproject.openswiftui.chronoexplorer`). |
+| `ChronoExplorerCLI` | `CLI/Sources` | `chrono-explorer` command-line tool (`discover`, `inspect`, `attachments`, `render`, `sample`). |
+
+## Build & Usage
+
+When checked out alongside a sibling `OpenSwiftUI` and `DarwinPrivateFrameworks` checkout (or within a branch Workspace), build and run with `mise` or the local dependency environment variables:
+
+```sh
+# Run the CLI
+mise exec -- swift run chrono-explorer discover
+mise exec -- swift run chrono-explorer inspect path/to/widget.chrono-timeline --display-list
+mise exec -- swift run chrono-explorer attachments path/to/widget.chrono-timeline
+mise exec -- swift run chrono-explorer render path/to/widget.chrono-timeline --state 0 -o preview.png
+mise exec -- swift run chrono-explorer sample -o /tmp/sample.chrono-timeline
+
+# Package and launch the macOS app bundle
+bash Scripts/build-app.sh
+open build/ChronoExplorer.app
+
+# Run unit tests
+mise exec -- swift test
+```
