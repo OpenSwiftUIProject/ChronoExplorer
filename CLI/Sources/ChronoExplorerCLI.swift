@@ -9,7 +9,7 @@ struct ChronoExplorerCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "chrono-explorer",
         abstract: "Discover, inspect, unpack, and render Widget & View archives (.chrono-timeline, .chrono-relevance, .snapshot, chrono.sql) with OpenSwiftUI.",
-        version: "0.1.0",
+        version: "0.0.1",
         subcommands: [
             DiscoverCommand.self,
             InspectCommand.self,

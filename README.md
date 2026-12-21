@@ -8,7 +8,7 @@ A native macOS application and command-line tool for discovering, inspecting, un
 - **Live OpenSwiftUI Rendering**: Hosts archived views directly through `OpenSwiftUI._ArchivedViewStates`, `_ArchivedView`, `NSHostingView`, and `ImageRenderer`, with compatibility decoders for `WidgetKit` and `SwiftUI` archivable modifiers and views.
 - **Timeline & Environment Matrix Controls**: Scrubs across timeline entries and archived environment permutations (`colorScheme`, `widgetRenderScheme`, `redactionReasons`, Dynamic Type) and supports side-by-side comparison against cached `.snapshot` ATX bitmaps.
 - **Deep Binary & AST Inspection**: Unpacks the `0xD1561A71` attachment table, inspects recursive `DisplayList` Protobuf node trees, resolves `NSKeyedArchiver` UID object graphs (`CHSWidget`, `CHSWidgetDescriptor`, relevance payloads), and exports raw attachments or rendered PNG snapshots.
-- **Sample Archive Synthesis**: Generates multi-entry, multi-appearance `.chrono-timeline` archives using `OpenSwiftUI._ArchivedViewHost` to validate end-to-end production and consumption.
+- **Sample & 60fps FX Archive Synthesis**: Generates multi-entry, multi-appearance `.chrono-timeline` archives using `OpenSwiftUI._ArchivedViewHost` plus built-in `ChronoArchiveKit` 60fps CoreAnimation & `CAFilter` showcase presets to validate end-to-end production and live playback.
 
 ## Project Structure
 
@@ -21,7 +21,7 @@ A native macOS application and command-line tool for discovering, inspecting, un
 
 ## Build & Usage
 
-When checked out alongside a sibling `OpenSwiftUI` and `DarwinPrivateFrameworks` checkout (or within a branch Workspace), build and run with `mise` or the local dependency environment variables:
+When checked out alongside sibling `OpenSwiftUI`, `DarwinPrivateFrameworks`, and `ChronoArchiveKit` checkouts (or within `OpenSwiftUI-Mono`), `Package.swift` resolves local checkouts automatically; standalone clones fall back to remote `OpenSwiftUI-spm` (`0.28.0`+) and `ChronoArchiveKit` (`0.0.1`+).
 
 ```sh
 # Run the CLI
@@ -38,3 +38,7 @@ open build/ChronoExplorer.app
 # Run unit tests
 mise exec -- swift test
 ```
+
+## License
+
+`ChronoExplorer` is released under the [MIT License](LICENSE).

@@ -1,19 +1,7 @@
+@_exported import ChronoArchiveCore
 import CoreGraphics
 import Foundation
 import ImageIO
-
-// MARK: - ChronoArchiveMetadata
-
-public struct ChronoArchiveMetadata: Codable, Sendable, Equatable {
-    public var majorVersion: Int
-    public var stateAttachments: [Int]
-    public var stableIDsAttachment: Int?
-    public var dataAttachment: Int?
-    public var archiveID: UUID
-    public var deploymentVersion: Int?
-    public var preferredBundleLanguage: String?
-    public var preferredCompositionLanguage: Int?
-}
 
 // MARK: - ChronoAttachmentInfo
 
@@ -134,7 +122,7 @@ public struct ChronoAttachmentInfo: Sendable, Equatable, Identifiable {
 // MARK: - ChronoBinaryArchive
 
 public struct ChronoBinaryArchive: Sendable, Equatable {
-    public static let expectedMagic: UInt32 = 0xD1561A71
+    public static let expectedMagic: UInt32 = ChronoArchiveWriter.archiveMagic
 
     public enum ArchiveError: LocalizedError, Sendable, Equatable {
         case invalidSize(Int)
@@ -239,52 +227,16 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
     }
 
     public init(data: Data, fileURL: URL? = nil) throws {
-        guard data.count >= 24, data.count.isMultiple(of: 8) else {
-            throw ArchiveError.invalidSize(data.count)
-        }
-
-        let (count, magic): (Int, UInt32) = data.withUnsafeBytes { raw in
-            let footerOffset = data.count - 8
-            let c = raw.loadUnaligned(fromByteOffset: footerOffset, as: UInt32.self)
-            let m = raw.loadUnaligned(fromByteOffset: footerOffset + 4, as: UInt32.self)
-            return (Int(UInt32(littleEndian: c)), UInt32(littleEndian: m))
-        }
-
-        guard magic == Self.expectedMagic else {
-            throw ArchiveError.invalidMagic(magic)
-        }
-        guard count > 0 else {
-            throw ArchiveError.missingMetadataAttachment
-        }
-
-        let tableOffset = data.count - 8 - count * 16
-        guard tableOffset >= 16 else {
-            throw ArchiveError.invalidAttachmentCount(count)
-        }
-
-        var rawEntries: [(offset: UInt64, size: UInt64)] = []
-        rawEntries.reserveCapacity(count)
-        try data.withUnsafeBytes { raw in
-            for idx in 0..<count {
-                let entryOffset = tableOffset + idx * 16
-                let off = UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: entryOffset, as: UInt64.self))
-                let sz = UInt64(littleEndian: raw.loadUnaligned(fromByteOffset: entryOffset + 8, as: UInt64.self))
-                let (end, overflow) = off.addingReportingOverflow(sz)
-                guard !overflow, end <= UInt64(tableOffset) else {
-                    throw ArchiveError.attachmentOutOfBounds(index: idx, offset: off, size: sz)
-                }
-                rawEntries.append((off, sz))
-            }
-        }
-
-        let lastEntry = rawEntries[count - 1]
-        let metaSlice = data.subdata(in: Int(lastEntry.offset)..<Int(lastEntry.offset + lastEntry.size))
+        let reader: ChronoArchiveReader
         let metadata: ChronoArchiveMetadata
         do {
-            metadata = try JSONDecoder().decode(ChronoArchiveMetadata.self, from: metaSlice)
-        } catch {
-            throw ArchiveError.invalidMetadataJSON(error.localizedDescription)
+            reader = try ChronoArchiveReader(data: data)
+            metadata = try reader.decodeMetadata()
+        } catch let err as ChronoArchiveError {
+            throw Self.mapReaderError(err)
         }
+
+        let count = reader.entries.count
 
         // Map attachment index -> [stateIndex]
         var stateIndicesByAttachment: [Int: [Int]] = [:]
@@ -297,8 +249,9 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
         var attachments: [ChronoAttachmentInfo] = []
         attachments.reserveCapacity(count)
 
-        for (idx, entry) in rawEntries.enumerated() {
-            let slice = data.subdata(in: Int(entry.offset)..<Int(entry.offset + entry.size))
+        for entry in reader.entries {
+            let idx = entry.index
+            let slice = try reader.attachmentData(at: idx)
             let kind: ChronoAttachmentInfo.Kind
             if idx == count - 1 {
                 kind = .metadataJSON
@@ -321,8 +274,8 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
 
             attachments.append(ChronoAttachmentInfo(
                 index: idx,
-                offset: entry.offset,
-                size: entry.size,
+                offset: UInt64(entry.offset),
+                size: UInt64(entry.size),
                 kind: kind,
                 data: slice
             ))
@@ -338,12 +291,27 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
 
         self.fileURL = fileURL
         self.fileSize = data.count
-        self.magic = magic
+        self.magic = Self.expectedMagic
         self.metadata = metadata
         self.auxiliaryData = aux
         self.filenameMetrics = fileURL.map { ChronoFilenameMetrics.parse(filename: $0.lastPathComponent) }
         self.attachments = attachments
         self.inspectedStates = inspectedStates
+    }
+
+    private static func mapReaderError(_ error: ChronoArchiveError) -> ArchiveError {
+        switch error {
+        case .invalidDataLength(let count), .unalignedArchiveSize(let count):
+            return .invalidSize(count)
+        case .invalidMagic(let magic):
+            return .invalidMagic(magic)
+        case .invalidAttachmentTable(let count, _):
+            return count <= 0 ? .missingMetadataAttachment : .invalidAttachmentCount(count)
+        case .attachmentOutOfBounds(let index, let offset, let size):
+            return .attachmentOutOfBounds(index: index, offset: UInt64(max(0, offset)), size: UInt64(max(0, size)))
+        case .invalidMetadataJSON(let reason), .rasterizationFailed(let reason):
+            return .invalidMetadataJSON(reason)
+        }
     }
 
     private static func classifyPayload(_ slice: Data) -> ChronoAttachmentInfo.Kind {

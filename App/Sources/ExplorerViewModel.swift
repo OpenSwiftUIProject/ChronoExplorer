@@ -55,6 +55,7 @@ final class ExplorerViewModel {
 
     // Active Selection
     var selectedItem: ChronoDiscoveredItem?
+    private var loadedItemID: String?
     var activeDatabaseSummary: ChronoDatabaseSummary?
     var loadError: String?
 
@@ -70,15 +71,23 @@ final class ExplorerViewModel {
     var selectedAxisIndices: [String: Int] = [:]
 
     // Stage & Render Overrides (Default to live 1:1 OpenSwiftUI NSHostingView playback via #1334)
-    var renderMode: RenderMode = .liveHosting
+    var renderMode: RenderMode = .liveHosting {
+        didSet { refreshRasterPreviewIfNeeded() }
+    }
     var backdropStyle: BackdropStyle = .slate
     var zoomScale: CGFloat = 1.0
     var clipToCornerRadius: Bool = true
     var showSystemPlatter: Bool = true
     var showWireframeBounds: Bool = false
-    var forcePrivacyRedacted: Bool = false
-    var hideRemovableBackground: Bool = false
-    var overrideDarkAppearance: Bool? = nil
+    var forcePrivacyRedacted: Bool = false {
+        didSet { refreshRasterPreviewIfNeeded() }
+    }
+    var hideRemovableBackground: Bool = false {
+        didSet { refreshRasterPreviewIfNeeded() }
+    }
+    var overrideDarkAppearance: Bool? = nil {
+        didSet { refreshRasterPreviewIfNeeded() }
+    }
     var selectedPairedSnapshotIndex: Int = 0
 
     // Cached Raster Output
@@ -285,18 +294,32 @@ final class ExplorerViewModel {
                 item.widgetKind.contains("CalendarUpNext") || item.widgetKind.contains("Maps") || item.widgetKind.contains("reminders")
             } ?? featuredItems.first
 
+            let initialSelection: ChronoDiscoveredItem?
             if let preferredSimulatorItem {
-                selectItem(preferredSimulatorItem)
+                initialSelection = preferredSimulatorItem
             } else if let firstShowcase = showcaseGroup?.widgetGroups.first?.items.first {
-                selectItem(firstShowcase)
-            } else if let fallback = groups.flatMap(\.widgetGroups).flatMap(\.items).first {
-                selectItem(fallback)
+                initialSelection = firstShowcase
+            } else {
+                initialSelection = groups.flatMap(\.widgetGroups).flatMap(\.items).first
+            }
+
+            if let initialSelection {
+                Task { @MainActor in
+                    self.selectItem(initialSelection)
+                }
             }
         }
     }
 
     func selectItem(_ item: ChronoDiscoveredItem, inGroup group: ChronoSourceGroup? = nil) {
+        loadedItemID = nil
         selectedItem = item
+        handleSelectedItemChanged(item, inGroup: group)
+    }
+
+    func handleSelectedItemChanged(_ item: ChronoDiscoveredItem, inGroup group: ChronoSourceGroup? = nil) {
+        guard loadedItemID != item.id else { return }
+        loadedItemID = item.id
         if let db = group?.databaseSummary {
             activeDatabaseSummary = db
         } else if let matchingGroup = discoveredGroups.first(where: { g in
@@ -348,9 +371,10 @@ final class ExplorerViewModel {
     func generateAndOpenSampleArchive() {
         showcaseGroup = nil
         ensureShowcaseInitialized()
+        let count = showcaseGroup?.totalItemCount ?? 0
         if let firstShowcase = showcaseGroup?.widgetGroups.first?.items.first {
             selectItem(firstShowcase)
-            statusBannerMessage = "Refreshed 3 OpenSwiftUI Showcase widget archives (Weather, Activity Rings, Agenda)"
+            statusBannerMessage = "Refreshed \(count) OpenSwiftUI & ChronoArchiveKit showcase archives"
         }
     }
 
@@ -363,7 +387,7 @@ final class ExplorerViewModel {
             selectedEntryIndex = coord.entryIndex
             selectedAxisIndices = coord.axisValueIndices
         }
-        refreshRasterPreview()
+        refreshRasterPreviewIfNeeded()
     }
 
     func selectEntry(_ entryIdx: Int) {
@@ -387,6 +411,15 @@ final class ExplorerViewModel {
               archive.attachments.indices.contains(index) else { return }
         selectedAttachmentIndex = index
         inspectorTab = .attachments
+    }
+
+    func refreshRasterPreviewIfNeeded() {
+        guard renderMode != .liveHosting else {
+            currentRasterImage = nil
+            currentRasterError = nil
+            return
+        }
+        refreshRasterPreview()
     }
 
     func refreshRasterPreview() {
@@ -462,7 +495,7 @@ final class ExplorerViewModel {
         guard let aux = activeSession?.binaryArchive.auxiliaryData else { return }
         if let matched = aux.stateIndex(entryIndex: selectedEntryIndex, selectedAxisIndices: selectedAxisIndices) {
             selectedStateIndex = matched
-            refreshRasterPreview()
+            refreshRasterPreviewIfNeeded()
         }
     }
 

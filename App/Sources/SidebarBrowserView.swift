@@ -14,14 +14,7 @@ struct SidebarBrowserView: View {
             if viewModel.filteredSourceGroups.isEmpty {
                 emptyState
             } else {
-                List(selection: Binding(
-                    get: { viewModel.selectedItem },
-                    set: { item in
-                        if let item {
-                            viewModel.selectItem(item)
-                        }
-                    }
-                )) {
+                List(selection: $viewModel.selectedItem) {
                     ForEach(viewModel.filteredSourceGroups) { group in
                         Section {
                             ForEach(group.widgetGroups) { widgetGroup in
@@ -45,6 +38,12 @@ struct SidebarBrowserView: View {
                     }
                 }
                 .listStyle(.sidebar)
+                .onChange(of: viewModel.selectedItem) { _, item in
+                    guard let item else { return }
+                    Task { @MainActor in
+                        viewModel.handleSelectedItemChanged(item)
+                    }
+                }
             }
         }
         .searchable(text: $viewModel.searchText, placement: .sidebar, prompt: "Filter widgets, kinds, families")
