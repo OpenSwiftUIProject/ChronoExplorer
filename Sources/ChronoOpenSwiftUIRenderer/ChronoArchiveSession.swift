@@ -60,19 +60,19 @@ public final class ChronoArchiveSession {
     private let states: _ArchivedViewStates
 
     public init(contentsOf url: URL) throws {
-        ChronoCompatibilityDecoders.registerAllIfNeeded()
         let data = try Data(contentsOf: url, options: [.mappedIfSafe])
         let archive = try ChronoBinaryArchive(data: data, fileURL: url)
-        let loadedStates = try _ArchivedViewStates(data: data, delegate: FallbackArchivedViewDelegate())
+        let playbackData = ChronoCompatibilityDecoders.normalizeArchiveForPlayback(data)
+        let loadedStates = try _ArchivedViewStates(data: playbackData, delegate: FallbackArchivedViewDelegate())
         self.binaryArchive = archive
         self.stateCount = loadedStates.count
         self.states = loadedStates
     }
 
     public init(data: Data, fileURL: URL? = nil) throws {
-        ChronoCompatibilityDecoders.registerAllIfNeeded()
         let archive = try ChronoBinaryArchive(data: data, fileURL: fileURL)
-        let loadedStates = try _ArchivedViewStates(data: data, delegate: FallbackArchivedViewDelegate())
+        let playbackData = ChronoCompatibilityDecoders.normalizeArchiveForPlayback(data)
+        let loadedStates = try _ArchivedViewStates(data: playbackData, delegate: FallbackArchivedViewDelegate())
         self.binaryArchive = archive
         self.stateCount = loadedStates.count
         self.states = loadedStates

@@ -5,6 +5,7 @@ import PackageDescription
 
 let openSwiftUIPath = Context.environment["CHRONO_EXPLORER_OPENSWIFTUI_PATH"] ?? "../OpenSwiftUI"
 let darwinPrivateFrameworksPath = Context.environment["CHRONO_EXPLORER_PRIVATE_FRAMEWORKS_PATH"] ?? "../DarwinPrivateFrameworks"
+let chronoArchiveKitPath = Context.environment["CHRONO_EXPLORER_ARCHIVEKIT_PATH"] ?? "../../../Repos/ChronoArchiveKit"
 
 let darwinPrivateFrameworkDependencies: [Target.Dependency] = [
     .product(name: "AttributeGraph", package: "DarwinPrivateFrameworks"),
@@ -31,6 +32,7 @@ let package = Package(
     dependencies: [
         .package(path: openSwiftUIPath),
         .package(path: darwinPrivateFrameworksPath),
+        .package(path: chronoArchiveKitPath),
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
     ],
     targets: [
@@ -45,6 +47,7 @@ let package = Package(
             name: "ChronoOpenSwiftUIRenderer",
             dependencies: [
                 "ChronoExplorerCore",
+                .product(name: "ChronoArchiveKit", package: "ChronoArchiveKit"),
                 .product(name: "OpenSwiftUI", package: "OpenSwiftUI"),
                 .product(name: "OpenSwiftUICore", package: "OpenSwiftUI"),
             ] + darwinPrivateFrameworkDependencies,

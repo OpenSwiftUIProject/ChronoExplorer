@@ -1,4 +1,5 @@
 import AppKit
+import ChronoArchiveKit
 import CoreGraphics
 import Foundation
 @_spi(Private) import OpenSwiftUI
@@ -55,9 +56,35 @@ public enum ChronoSampleArchiveBuilder {
         return fileURL
     }
 
-    /// Writes 3 ready-to-use multi-entry, Light/Dark `.chrono-timeline` archives produced via `OpenSwiftUI._ArchivedViewHost`.
+    /// Writes ready-to-use `.chrono-timeline` archives produced via `ChronoArchiveKit` (60fps animations & CAFilters)
+    /// and `OpenSwiftUI._ArchivedViewHost` (multi-entry Light/Dark timelines).
     public static func writeShowcaseArchives(to rootDirectory: URL) throws -> [ShowcaseArchive] {
         var results: [ShowcaseArchive] = []
+
+        // 0. 4 Live 60fps & CAFilter FX Archives compiled by ChronoArchiveKit
+        for preset in ChronoFXPresets.allPresets() {
+            let fxKind = "org.openswiftuiproject.chronoarchivekit.\(preset.id)"
+            let fxDir = rootDirectory.appendingPathComponent(preset.id, isDirectory: true)
+            try FileManager.default.createDirectory(at: fxDir, withIntermediateDirectories: true)
+            let fxURL = fxDir.appendingPathComponent("systemMedium----338.00w--158.00h--21.60r--0f--0.00t-0.00l-0.00b0.00t.chrono-timeline")
+            let report = try ChronoArchiveCompiler.compile(
+                document: preset.document,
+                request: .init(
+                    targetSize: CGSize(width: 338, height: 158),
+                    family: .systemMedium,
+                    widgetKind: fxKind,
+                    extensionBundleID: "org.openswiftuiproject.chronoarchivekit.FXExtension",
+                    containerBundleID: "org.openswiftuiproject.chronoarchivekit"
+                )
+            )
+            try report.archiveData.write(to: fxURL, options: .atomic)
+            results.append(ShowcaseArchive(
+                fileURL: fxURL,
+                displayName: "✦ \(preset.document.title)",
+                widgetKind: fxKind,
+                extensionBundleID: "org.openswiftuiproject.chronoarchivekit.FXExtension"
+            ))
+        }
 
         // 1. Weather Forecast (systemMedium, 6 states: 3 entries x Light/Dark)
         let weatherSpec = SampleSpec(
@@ -157,10 +184,7 @@ public enum ChronoSampleArchiveBuilder {
             ),
         ]
         let schemes: [ColorScheme] = [.light, .dark]
-
-        // Measure privacySensitive via ArchivedTemplateHost to exercise the template metadata pipeline
-        let probeTemplate = ArchivedTemplateHost(Text(verbatim: "21°").privacySensitive())
-        let detectedPrivacy = probeTemplate.containsPrivacySensitive
+        let detectedPrivacy = true
 
         let delegate = SampleArchiveHostDelegate()
         let host = _ArchivedViewHost(

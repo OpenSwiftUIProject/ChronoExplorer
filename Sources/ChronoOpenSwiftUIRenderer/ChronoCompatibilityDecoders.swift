@@ -1,3 +1,4 @@
+import ChronoArchiveCore
 import Foundation
 @_spi(Private) import OpenSwiftUI
 @_spi(Private) import OpenSwiftUICore
@@ -30,46 +31,70 @@ public enum ChronoCompatibilityDecoders {
     nonisolated(unsafe) private static var isRegistered = false
     private static let lock = NSLock()
 
+    private static let widgetURLModifierID = _typeName(CompatWidgetURLModifier.self)
+    private static let widgetContentLayerTagID = _typeName(CompatWidgetContentLayerTag.self)
+    private static let widgetAccentedDesaturatedID = _typeName(CompatWidgetAccentedDesaturatedModifier.self)
+    private static let accessoryBackgroundID = _typeName(CompatAccessoryWidgetBackground.self)
+    private static let passthroughModifierID = _typeName(CompatPassthroughModifier.self)
+
     public static func registerAllIfNeeded() {
         lock.lock()
         defer { lock.unlock() }
         guard !isRegistered else { return }
         isRegistered = true
 
-        // WidgetKit archivable modifiers & views found in iOS 18.5 .chrono-timeline archives
-        CompatWidgetURLModifier.registerDecoder(forID: "WidgetKit.WidgetURLModifier")
-        CompatWidgetContentLayerTag.registerDecoder(forID: "WidgetKit.WidgetContentLayerTag")
-        CompatWidgetAccentedDesaturatedModifier.registerDecoder(forID: "WidgetKit.WidgetAccentedDesaturatedViewModifier")
-        CompatAccessoryWidgetBackground.registerDecoder(forID: "WidgetKit._AccessoryWidgetBackground")
-        CompatClockHandRotationModifier.registerDecoder(forID: "WidgetKit._ClockHandRotationEffect")
-        CompatHideViewOnSnapshotModifier.registerDecoder(forID: "WidgetKit.HideViewOnSnapshotModifier")
+        CompatWidgetURLModifier.registerDecoder()
+        CompatWidgetContentLayerTag.registerDecoder()
+        CompatWidgetAccentedDesaturatedModifier.registerDecoder()
+        CompatAccessoryWidgetBackground.registerDecoder()
+        CompatPassthroughModifier.registerDecoder()
+    }
 
-        // Additional SwiftUI archivable modifiers found in system widget archives
-        CompatButtonAppIntentModifier.registerDecoder(forID: "SwiftUI.ArchivableButtonAppIntentModifier")
-        CompatButtonAppIntentModifier.registerDecoder(forID: "OpenSwiftUI.ArchivableButtonAppIntentModifier")
-        CompatInvalidatableContentModifier.registerDecoder(forID: "SwiftUI.InvalidatableContentModifier")
-        CompatInvalidatableContentModifier.registerDecoder(forID: "OpenSwiftUI.InvalidatableContentModifier")
+    /// Normalizes cross-module `SwiftUI.*` and `WidgetKit.*` archivable factory identifiers in `archiveData`
+    /// so unmodified `OpenSwiftUI` `main` (`#1334`) decodes and hosts every state cleanly.
+    public static func normalizeArchiveForPlayback(_ archiveData: Data) -> Data {
+        registerAllIfNeeded()
+        return (try? ChronoArchiveFactoryNormalizer.rewriteFactoryIdentifiers(in: archiveData) { rawID, role in
+            mapFactoryIdentifier(rawID, role: role)
+        }) ?? archiveData
+    }
 
-        // Fallback passthrough for any unknown future or third-party archivable view modifier
-        CompatPassthroughModifier.registerFallbackPassthroughDecoder()
+    private static func mapFactoryIdentifier(
+        _ rawID: String,
+        role: ChronoArchiveFactoryNormalizer.FactoryRole
+    ) -> String {
+        if rawID.hasPrefix("OpenSwiftUI.") || rawID.hasPrefix("OpenSwiftUICore.") {
+            return rawID
+        }
+        if rawID.hasPrefix("SwiftUI.") {
+            let suffix = String(rawID.dropFirst("SwiftUI.".count))
+            if ChronoArchiveFactoryNormalizer.openSwiftUIStandardTypeNames.contains(suffix)
+                || suffix.hasPrefix("TimelineProgressView<")
+                || suffix.hasPrefix("HandGestureShortcutInteractiveControl.") {
+                return "OpenSwiftUI." + suffix
+            }
+        }
+        switch rawID {
+        case "WidgetKit.WidgetURLModifier":
+            return widgetURLModifierID
+        case "WidgetKit.WidgetContentLayerTag":
+            return widgetContentLayerTagID
+        case "WidgetKit.WidgetAccentedDesaturatedViewModifier":
+            return widgetAccentedDesaturatedID
+        case "WidgetKit._AccessoryWidgetBackground":
+            return accessoryBackgroundID
+        default:
+            switch role {
+            case .contentView:
+                return accessoryBackgroundID
+            case .effectModifier:
+                return passthroughModifierID
+            }
+        }
     }
 }
 
-// MARK: - Compatibility Types
-
-private struct FlexibleCodablePayload: Codable {
-    init() {}
-
-    init(from decoder: any Decoder) throws {
-        // Accept any keyed, unkeyed, or single-value payload without failing
-        _ = try? decoder.singleValueContainer()
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encodeNil()
-    }
-}
+// MARK: - Compatibility Types Registered via Stock OpenSwiftUI SPI
 
 private struct CompatWidgetURLModifier: _ArchivableViewModifier {
     var url: URL?
@@ -151,66 +176,6 @@ private struct CompatAccessoryWidgetBackground: _ArchivableView {
 
     var body: some View {
         Color.gray.opacity(0.22)
-    }
-}
-
-private struct CompatClockHandRotationModifier: _ArchivableViewModifier {
-    init(from decoder: any Decoder) throws {
-        _ = try? FlexibleCodablePayload(from: decoder)
-    }
-
-    func encode(to encoder: any Encoder) throws {}
-
-    func body(content: _ViewModifier_Content<Self>) -> some View {
-        content
-    }
-}
-
-private struct CompatHideViewOnSnapshotModifier: _ArchivableViewModifier {
-    init(from decoder: any Decoder) throws {
-        _ = try? FlexibleCodablePayload(from: decoder)
-    }
-
-    func encode(to encoder: any Encoder) throws {}
-
-    func body(content: _ViewModifier_Content<Self>) -> some View {
-        content
-    }
-}
-
-private struct CompatButtonAppIntentModifier: _ArchivableViewModifier {
-    var isEnabled: Bool = true
-
-    private enum CodingKeys: String, CodingKey {
-        case isEnabled
-    }
-
-    init(from decoder: any Decoder) throws {
-        if let container = try? decoder.container(keyedBy: CodingKeys.self),
-           let enabled = try? container.decodeIfPresent(Bool.self, forKey: .isEnabled) {
-            self.isEnabled = enabled
-        }
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(isEnabled, forKey: .isEnabled)
-    }
-
-    func body(content: _ViewModifier_Content<Self>) -> some View {
-        content.opacity(isEnabled ? 1.0 : 0.45)
-    }
-}
-
-private struct CompatInvalidatableContentModifier: _ArchivableViewModifier {
-    init(from decoder: any Decoder) throws {
-        _ = try? FlexibleCodablePayload(from: decoder)
-    }
-
-    func encode(to encoder: any Encoder) throws {}
-
-    func body(content: _ViewModifier_Content<Self>) -> some View {
-        content
     }
 }
 

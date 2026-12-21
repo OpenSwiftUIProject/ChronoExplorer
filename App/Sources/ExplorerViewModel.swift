@@ -69,8 +69,8 @@ final class ExplorerViewModel {
     var selectedEntryIndex: Int = 0
     var selectedAxisIndices: [String: Int] = [:]
 
-    // Stage & Render Overrides (Default to deterministic 2x Retina OpenSwiftUI ImageRenderer + System Platter)
-    var renderMode: RenderMode = .rasterImage
+    // Stage & Render Overrides (Default to live 1:1 OpenSwiftUI NSHostingView playback via #1334)
+    var renderMode: RenderMode = .liveHosting
     var backdropStyle: BackdropStyle = .slate
     var zoomScale: CGFloat = 1.0
     var clipToCornerRadius: Bool = true

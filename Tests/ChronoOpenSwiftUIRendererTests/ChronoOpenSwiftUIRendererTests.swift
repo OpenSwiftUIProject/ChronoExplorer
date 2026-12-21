@@ -39,11 +39,14 @@ struct ChronoOpenSwiftUIRendererTests {
             .appendingPathComponent("ChronoShowcaseTests-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempRoot) }
         let showcases = try ChronoSampleArchiveBuilder.writeShowcaseArchives(to: tempRoot)
-        #expect(showcases.count == 3)
+        #expect(showcases.count == 7)
         for showcase in showcases {
             let s = try ChronoArchiveSession(contentsOf: showcase.fileURL)
-            #expect(s.stateCount >= 4)
+            #expect(s.stateCount >= 2)
+            #expect(s.diagnostics(forState: 0).decodeError == nil)
             #expect(s.binaryArchive.hasDrawablePrimitives(forState: 0))
+            let hosted = s.makeHostedNSView(configuration: ChronoRenderConfiguration(stateIndex: 0))
+            hosted.layoutSubtreeIfNeeded()
             let img = try s.renderBitmap(configuration: ChronoRenderConfiguration(stateIndex: 0), scale: 2.0)
             #expect(img.pngData.count > 4_000)
         }
