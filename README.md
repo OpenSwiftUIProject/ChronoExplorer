@@ -2,6 +2,8 @@
 
 A native macOS application and command-line tool for discovering, inspecting, unpacking, and rendering Widget and View archives (`.chrono-timeline`, `.chrono-controls`, `.chrono-relevance`, `.snapshot`, and `chrono.sql`) powered by `OpenSwiftUI`.
 
+![ChronoExplorer showing the Cupertino Weather widget, timeline controls, and state inspector](Screenshots/ChronoExplorer.png)
+
 ## Capabilities
 
 - **Auto-Discovery**: Scans iOS Simulator `chronod` containers (`SystemData/com.apple.chrono/{timelines,placeholders,snapshots,controls,relevance}`), `snapshot-cache` ATX bitmaps (`.snapshot`), `chrono.sql` descriptor databases, and local macOS Chrono caches.
