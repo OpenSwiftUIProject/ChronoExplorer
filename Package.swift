@@ -38,7 +38,7 @@ if let localArchiveKitPath {
     packageDependencies.append(.package(path: localArchiveKitPath))
 } else {
     chronoArchiveKitPackageName = "ChronoArchiveKit"
-    packageDependencies.append(.package(url: "https://github.com/OpenSwiftUIProject/ChronoArchiveKit.git", from: "0.0.2"))
+    packageDependencies.append(.package(url: "https://github.com/OpenSwiftUIProject/ChronoArchiveKit.git", from: "0.0.3"))
 }
 
 let darwinPrivateFrameworkDependencies: [Target.Dependency]
