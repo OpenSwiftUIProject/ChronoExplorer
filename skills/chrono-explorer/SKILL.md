@@ -84,7 +84,7 @@ swift run chrono-explorer sample weather delivery -o /tmp/samples
 
 ```swift
 // Package.swift:
-// .package(url: "https://github.com/OpenSwiftUIProject/ChronoExplorer.git", from: "0.0.1")
+// .package(url: "https://github.com/OpenSwiftUIProject/ChronoExplorer.git", from: "0.0.2")
 
 import ChronoExplorerCore
 import ChronoOpenSwiftUIRenderer
