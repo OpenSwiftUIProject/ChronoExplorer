@@ -25,7 +25,7 @@ A native macOS application and command-line tool for discovering, inspecting, au
 
 ## Build & Usage
 
-When checked out alongside sibling `OpenSwiftUI`, `DarwinPrivateFrameworks`, and `ChronoArchiveKit` checkouts (or within `OpenSwiftUI-Mono`), `Package.swift` resolves local checkouts automatically; standalone clones fall back to remote `OpenSwiftUI-spm` (`0.28.0`+) and `ChronoArchiveKit` (`0.0.2`+).
+When checked out alongside sibling `OpenSwiftUI`, `DarwinPrivateFrameworks`, and `ChronoArchiveKit` checkouts (or within `OpenSwiftUI-Mono`), `Package.swift` resolves local checkouts automatically; standalone clones fall back to remote `OpenSwiftUI-spm` (`0.28.0`+) and `ChronoArchiveKit` (`0.0.3`+).
 
 ```sh
 # Run the CLI

@@ -347,7 +347,7 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
             return count <= 0 ? .missingMetadataAttachment : .invalidAttachmentCount(count)
         case .attachmentOutOfBounds(let index, let offset, let size):
             return .attachmentOutOfBounds(index: index, offset: UInt64(max(0, offset)), size: UInt64(max(0, size)))
-        case .invalidMetadataJSON(let reason), .rasterizationFailed(let reason):
+        case .invalidMetadataJSON(let reason), .invalidPropertyList(let reason), .rasterizationFailed(let reason):
             return .invalidMetadataJSON(reason)
         }
     }
