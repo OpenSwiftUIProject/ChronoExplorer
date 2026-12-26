@@ -68,8 +68,7 @@ public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable 
 
 public struct ChronoSourceGroup: Sendable, Equatable, Identifiable {
     public enum SourceType: Sendable, Equatable {
-        case showcase
-        case featuredTimelines
+        case samples
         case simulator(udid: String, runtime: String, isBooted: Bool)
         case macOSLocal
         case customSelection
@@ -337,68 +336,6 @@ public enum ChronoDiscoveryService {
                 return lhs.totalItemCount > rhs.totalItemCount
             }
             return lhs.name < rhs.name
-        }
-    }
-
-    /// Builds a curated group of deduplicated live `.chrono-timeline` widgets across all discovered Simulators,
-    /// prioritizing rich drawable SwiftUI DisplayList archives over empty external leaf wrappers.
-    public static func makeFeaturedTimelinesGroup(from groups: [ChronoSourceGroup]) -> ChronoSourceGroup? {
-        var bestByKind: [String: (wg: ChronoSourceGroup.WidgetGroup, bestItem: ChronoDiscoveredItem, simName: String)] = [:]
-
-        for group in groups {
-            for wg in group.widgetGroups {
-                let timelineItems = wg.items.filter { $0.artifactKind == .timeline && $0.fileSize >= 6_000 }
-                guard let richest = timelineItems.max(by: { $0.fileSize < $1.fileSize }) else {
-                    continue
-                }
-                if let existing = bestByKind[wg.widgetKind] {
-                    if richest.fileSize > existing.bestItem.fileSize {
-                        bestByKind[wg.widgetKind] = (wg, richest, group.name)
-                    }
-                } else {
-                    bestByKind[wg.widgetKind] = (wg, richest, group.name)
-                }
-            }
-        }
-
-        guard !bestByKind.isEmpty else { return nil }
-
-        let sortedEntries = bestByKind.values.sorted { lhs, rhs in
-            lhs.bestItem.fileSize > rhs.bestItem.fileSize
-        }
-
-        let featuredWidgets: [ChronoSourceGroup.WidgetGroup] = sortedEntries.map { entry in
-            let timelineOnly = entry.wg.items.filter { $0.artifactKind == .timeline }
-            return ChronoSourceGroup.WidgetGroup(
-                id: "featured::\(entry.wg.widgetKind)",
-                widgetKind: entry.wg.widgetKind,
-                displayName: entry.wg.displayName ?? Self.friendlyWidgetName(for: entry.wg.widgetKind),
-                widgetDescription: entry.wg.widgetDescription,
-                extensionBundleIdentifier: entry.wg.extensionBundleIdentifier,
-                items: timelineOnly
-            )
-        }
-
-        return ChronoSourceGroup(
-            id: "featured-live-timelines",
-            name: "Featured Live Timelines",
-            subtitle: "Ready-to-render Simulator timelines",
-            sourceType: .featuredTimelines,
-            databaseURL: nil,
-            databaseSummary: nil,
-            widgetGroups: featuredWidgets
-        )
-    }
-
-    public static func friendlyWidgetName(for kind: String) -> String {
-        switch kind {
-        case "com.apple.Maps": return "Apple Maps"
-        case "com.apple.mobileslideshow.PhotosReliveWidget": return "Photos Memories"
-        case "today": return "Apple News Today"
-        case "com.apple.CalendarWidget.CalendarUpNextWidget": return "Calendar Up Next"
-        case "com.apple.ScreenTimeWidgetApplication": return "Screen Time Activity"
-        case "com.apple.reminders.widget": return "Reminders"
-        default: return kind
         }
     }
 

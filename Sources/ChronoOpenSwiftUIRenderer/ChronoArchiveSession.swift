@@ -58,15 +58,10 @@ public final class ChronoArchiveSession {
     nonisolated public let binaryArchive: ChronoBinaryArchive
     nonisolated public let stateCount: Int
     private let states: _ArchivedViewStates
+    private var diagnosticsByState: [Int: ChronoStateDiagnostics] = [:]
 
-    public init(contentsOf url: URL) throws {
-        let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-        let archive = try ChronoBinaryArchive(data: data, fileURL: url)
-        let playbackData = ChronoCompatibilityDecoders.normalizeArchiveForPlayback(data)
-        let loadedStates = try _ArchivedViewStates(data: playbackData, delegate: FallbackArchivedViewDelegate())
-        self.binaryArchive = archive
-        self.stateCount = loadedStates.count
-        self.states = loadedStates
+    public convenience init(contentsOf url: URL) throws {
+        try self.init(data: Data(contentsOf: url, options: [.mappedIfSafe]), fileURL: url)
     }
 
     public init(data: Data, fileURL: URL? = nil) throws {
@@ -79,6 +74,15 @@ public final class ChronoArchiveSession {
     }
 
     public func diagnostics(forState index: Int) -> ChronoStateDiagnostics {
+        if let cached = diagnosticsByState[index] {
+            return cached
+        }
+        let diagnostics = makeDiagnostics(forState: index)
+        diagnosticsByState[index] = diagnostics
+        return diagnostics
+    }
+
+    private func makeDiagnostics(forState index: Int) -> ChronoStateDiagnostics {
         let fallbackSize = binaryArchive.inspectedStates[index]?.size
             ?? binaryArchive.filenameMetrics?.size
             ?? CGSize(width: 158, height: 158)
