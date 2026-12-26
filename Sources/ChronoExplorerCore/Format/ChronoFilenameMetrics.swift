@@ -49,8 +49,11 @@ public struct ChronoFilenameMetrics: Sendable, Equatable {
         var metrics = ChronoFilenameMetrics()
 
         // 1. Extract leading family prefix (even when directly followed by digits like `systemSmall164.33w`)
+        //    or trailing ActivityCacheURLProvider `.fam:medium` / `.fam:small` token
         if let famMatch = baseName.firstMatch(of: /^(system[A-Za-z]+|accessory[A-Za-z]+|small|medium|large|extraLarge)/) {
             metrics.family = String(famMatch.1)
+        } else if let actFamMatch = baseName.firstMatch(of: /\.fam:([A-Za-z]+)/) {
+            metrics.family = "activity" + String(actFamMatch.1).capitalized
         }
 
         // 2. Extract numeric width, height, cornerRadius, and flags tokens
@@ -59,10 +62,18 @@ public struct ChronoFilenameMetrics: Sendable, Equatable {
            let hMatch = baseName.firstMatch(of: /(?:^|-)([0-9]+(?:\.[0-9]+)?)h(?:-|$)/),
            let h = Double(hMatch.1) {
             metrics.size = CGSize(width: w, height: h)
+        } else if let actW = baseName.firstMatch(of: /-w:(?:fix|dyn)-([0-9]+(?:\.[0-9]+)?)/),
+                  let w = Double(actW.1),
+                  let actH = baseName.firstMatch(of: /-h:(?:fix|dyn)-([0-9]+(?:\.[0-9]+)?)(?:-([0-9]+(?:\.[0-9]+)?))?/) {
+            let h = actH.2.flatMap { Double($0) } ?? Double(actH.1) ?? 124.0
+            metrics.size = CGSize(width: w, height: h)
         }
 
         if let rMatch = baseName.firstMatch(of: /(?:^|-)([0-9]+(?:\.[0-9]+)?)r(?:-|$)/),
            let r = Double(rMatch.1) {
+            metrics.cornerRadius = CGFloat(r)
+        } else if let crMatch = baseName.firstMatch(of: /-cr:([0-9]+(?:\.[0-9]+)?)/),
+                  let r = Double(crMatch.1) {
             metrics.cornerRadius = CGFloat(r)
         }
 
@@ -71,7 +82,7 @@ public struct ChronoFilenameMetrics: Sendable, Equatable {
             metrics.flags = f
         }
 
-        // 3. Extract optional intent hash between `--<digits>--`
+        // 3. Extract optional intent hash between `--<digits>--` or leading Activity UUID
         let doubleDashParts = baseName.components(separatedBy: "--")
         if doubleDashParts.count >= 3 {
             let candidate = doubleDashParts[1]
@@ -81,6 +92,8 @@ public struct ChronoFilenameMetrics: Sendable, Equatable {
                candidate.allSatisfy({ $0.isNumber || $0 == "-" }) {
                 metrics.identifierComponent = candidate
             }
+        } else if let uuidMatch = baseName.firstMatch(of: /^([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})-w:/) {
+            metrics.identifierComponent = String(uuidMatch.1)
         }
 
         // 4. Extract snapshot appearance & privacy tags

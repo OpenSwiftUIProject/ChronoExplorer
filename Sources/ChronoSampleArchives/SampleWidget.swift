@@ -108,7 +108,7 @@ enum SampleWidgetArchiver {
     }
 }
 
-private struct ArchiveDelegate: _ArchivedViewHostDelegate {
+struct ArchiveDelegate: _ArchivedViewHostDelegate {
     func viewDataNeedsUpdate() {}
 
     func preferredImageType(for image: CGImage) -> UTType? { .png }

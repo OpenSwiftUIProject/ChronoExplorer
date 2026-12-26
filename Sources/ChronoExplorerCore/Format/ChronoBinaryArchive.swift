@@ -9,6 +9,7 @@ public struct ChronoAttachmentInfo: Sendable, Equatable, Identifiable {
     public enum Kind: Sendable, Equatable {
         case metadataJSON
         case auxiliaryDataPlist
+        case auxiliaryDataJSON
         case stableIdentityMap
         case viewState(stateIndices: [Int], size: CGSize?)
         case renderBoxDisplayList
@@ -22,6 +23,8 @@ public struct ChronoAttachmentInfo: Sendable, Equatable, Identifiable {
                 return "Metadata JSON"
             case .auxiliaryDataPlist:
                 return "Widget Auxiliary Data (bplist)"
+            case .auxiliaryDataJSON:
+                return "Live Activity Auxiliary Data (JSON)"
             case .stableIdentityMap:
                 return "Stable Identity Map (Protobuf)"
             case .viewState(let indices, let size):
@@ -47,6 +50,7 @@ public struct ChronoAttachmentInfo: Sendable, Equatable, Identifiable {
             switch self {
             case .metadataJSON: return "curlybraces"
             case .auxiliaryDataPlist: return "list.bullet.rectangle.portrait"
+            case .auxiliaryDataJSON: return "bolt.horizontal.circle"
             case .stableIdentityMap: return "number.square"
             case .viewState: return "rectangle.stack"
             case .renderBoxDisplayList: return "paintbrush.pointed"
@@ -66,7 +70,7 @@ public struct ChronoAttachmentInfo: Sendable, Equatable, Identifiable {
 
     public func decodedTextPreview() -> String? {
         switch kind {
-        case .metadataJSON:
+        case .metadataJSON, .auxiliaryDataJSON:
             if let obj = try? JSONSerialization.jsonObject(with: data),
                let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
                 return String(data: pretty, encoding: .utf8)
@@ -167,6 +171,36 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
         Set(metadata.stateAttachments).count
     }
 
+    public var isLiveActivity: Bool {
+        if auxiliaryData?.isLiveActivity == true {
+            return true
+        }
+        return fileURL?.pathExtension.lowercased() == "activity-archive"
+    }
+
+    public func resolvedSize(forState index: Int) -> CGSize? {
+        if let inspected = inspectedStates[index]?.size,
+           inspected.width > 0, inspected.height > 0 {
+            return inspected
+        }
+        if let activitySize = auxiliaryData?.metricsSize(forState: index),
+           activitySize.width > 0, activitySize.height > 0 {
+            return activitySize
+        }
+        if let fileSize = filenameMetrics?.size,
+           fileSize.width > 0, fileSize.height > 0 {
+            return fileSize
+        }
+        return nil
+    }
+
+    public func resolvedCornerRadius(forState index: Int) -> CGFloat? {
+        if let activityRadius = auxiliaryData?.cornerRadius(forState: index) {
+            return activityRadius
+        }
+        return filenameMetrics?.cornerRadius
+    }
+
     public var allFactoryIDs: [String] {
         var set = Set<String>()
         for state in inspectedStates.values {
@@ -256,7 +290,11 @@ public struct ChronoBinaryArchive: Sendable, Equatable {
             if idx == count - 1 {
                 kind = .metadataJSON
             } else if idx == metadata.dataAttachment {
-                kind = .auxiliaryDataPlist
+                if slice.first(where: { $0 != 0x20 && $0 != 0x0A && $0 != 0x0D && $0 != 0x09 }) == UInt8(ascii: "{") {
+                    kind = .auxiliaryDataJSON
+                } else {
+                    kind = .auxiliaryDataPlist
+                }
             } else if idx == metadata.stableIDsAttachment {
                 kind = .stableIdentityMap
             } else if let stateIndices = stateIndicesByAttachment[idx] {

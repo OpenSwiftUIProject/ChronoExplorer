@@ -83,8 +83,7 @@ public final class ChronoArchiveSession {
     }
 
     private func makeDiagnostics(forState index: Int) -> ChronoStateDiagnostics {
-        let fallbackSize = binaryArchive.inspectedStates[index]?.size
-            ?? binaryArchive.filenameMetrics?.size
+        let fallbackSize = binaryArchive.resolvedSize(forState: index)
             ?? CGSize(width: 158, height: 158)
 
         guard index >= 0, index < states.count else {
@@ -121,15 +120,18 @@ public final class ChronoArchiveSession {
     }
 
     public func defaultSize(forState index: Int) -> CGSize {
-        if let inspected = binaryArchive.inspectedStates[index]?.size,
-           inspected.width > 0, inspected.height > 0 {
-            return inspected
-        }
-        if let metricsSize = binaryArchive.filenameMetrics?.size,
-           metricsSize.width > 0, metricsSize.height > 0 {
-            return metricsSize
+        if let resolved = binaryArchive.resolvedSize(forState: index),
+           resolved.width > 0, resolved.height > 0 {
+            return resolved
         }
         return CGSize(width: 158, height: 158)
+    }
+
+    public func defaultCornerRadius(forState index: Int) -> CGFloat {
+        if let radius = binaryArchive.resolvedCornerRadius(forState: index) {
+            return radius
+        }
+        return 21.6
     }
 
     public func makeHostedNSView(configuration: ChronoRenderConfiguration) -> NSView {

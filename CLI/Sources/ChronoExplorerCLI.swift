@@ -9,11 +9,12 @@ import Foundation
 struct ChronoExplorerCLI: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "chrono-explorer",
-        abstract: "Discover, inspect, unpack, and render Widget & View archives (.chrono-timeline, .chrono-relevance, .snapshot, chrono.sql) with OpenSwiftUI.",
+        abstract: "Discover, inspect, audit, unpack, and render Widget & Live Activity archives (.chrono-timeline, .activity-archive, .chrono-relevance, .snapshot, chrono.sql) with OpenSwiftUI.",
         version: "0.0.1",
         subcommands: [
             DiscoverCommand.self,
             InspectCommand.self,
+            AuditCommand.self,
             AttachmentsCommand.self,
             RenderCommand.self,
             SampleCommand.self,
@@ -129,7 +130,7 @@ struct DiscoverCommand: ParsableCommand {
 struct InspectCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "inspect",
-        abstract: "Inspect a .chrono-timeline archive, .chrono-relevance plist, .snapshot ATX image, or chrono.sql database."
+        abstract: "Inspect a .chrono-timeline or .activity-archive file, .chrono-relevance plist, .snapshot ATX image, or chrono.sql database."
     )
 
     @Argument(help: "Path to the file to inspect.")
@@ -140,6 +141,9 @@ struct InspectCommand: AsyncParsableCommand {
 
     @Flag(name: .long, help: "Print the DisplayList Protobuf node hierarchy.")
     var displayList: Bool = false
+
+    @Flag(name: .long, help: "Print extracted Select-to-Edit DisplayList hit-map regions and tap targets.")
+    var hitMap: Bool = false
 
     func run() async throws {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
@@ -193,7 +197,8 @@ struct InspectCommand: AsyncParsableCommand {
             return (session.binaryArchive, diags)
         }
 
-        print("Archive: \(url.lastPathComponent)")
+        let roleTag = archive.isLiveActivity ? " (Live Activity)" : ""
+        print("Archive: \(url.lastPathComponent)\(roleTag)")
         print(String(format: "Magic: 0x%08X  |  Size: %d bytes  |  Attachments: %d", archive.magic, archive.fileSize, archive.attachments.count))
         print("Archive UUID: \(archive.metadata.archiveID.uuidString)")
         print("Major Version: \(archive.metadata.majorVersion)  |  Deployment: \(archive.metadata.deploymentVersion.map(String.init) ?? "default")")
@@ -212,31 +217,50 @@ struct InspectCommand: AsyncParsableCommand {
         }
 
         if let aux = archive.auxiliaryData {
-            print("\n--- Widget Auxiliary Metadata ---")
-            if let w = aux.widget {
-                print("Widget Kind: \(w.kind ?? "unknown")  |  Family: \(w.familyName ?? "unknown")  |  Has Intent: \(w.hasIntent)")
-            }
-            if let extInfo = aux.extensionBundle {
-                print("Extension Bundle: \(extInfo.extensionBundleIdentifier ?? "unknown") (v\(extInfo.version ?? "?"))")
-                if let container = extInfo.containerBundleIdentifier {
-                    print("Container App: \(container)")
+            if let live = aux.liveActivity {
+                print("\n--- Live Activity Auxiliary Metadata ---")
+                print("Payload ID: \(live.payloadID)  |  Alerting: \(live.isAlerting)  |  Chatty: \(live.isChatty)")
+                if let aid = live.activityID {
+                    print("Activity UUID: \(aid)")
                 }
-            }
-            if let sys = aux.systemVersion {
-                print("System SDK: \(sys.platformName) \(sys.formattedSDK ?? "?")")
-            }
-            if let created = aux.creationDate {
-                print("Created: \(ISO8601DateFormatter().string(from: created))")
-            }
-            print("Timeline Entries (\(aux.entries.count)):")
-            for entry in aux.entries {
-                print("  [\(entry.index)] \(entry.formattedDate)")
-            }
-            let multiAxes = aux.multiValuedAxes
-            if !multiAxes.isEmpty {
-                print("Environment Axes (\(aux.environmentPermutationCount) permutations per entry):")
-                for axis in multiAxes {
-                    print("  • \(axis.key): \(axis.displayValues.joined(separator: " | "))")
+                print("Dynamic Island: \(live.hasDynamicIsland ? "Configured (Jindo starts at state #\(live.startViewIndexForJindo))" : "None")")
+                if let jindoURL = live.jindoWidgetURL {
+                    print("Jindo URL: \(jindoURL)")
+                }
+                let multiAxes = aux.multiValuedAxes
+                if !multiAxes.isEmpty {
+                    print("Environment Axes (\(aux.environmentPermutationCount) permutations):")
+                    for axis in multiAxes {
+                        print("  • \(axis.key): \(axis.displayValues.joined(separator: " | "))")
+                    }
+                }
+            } else {
+                print("\n--- Widget Auxiliary Metadata ---")
+                if let w = aux.widget {
+                    print("Widget Kind: \(w.kind ?? "unknown")  |  Family: \(w.familyName ?? "unknown")  |  Has Intent: \(w.hasIntent)")
+                }
+                if let extInfo = aux.extensionBundle {
+                    print("Extension Bundle: \(extInfo.extensionBundleIdentifier ?? "unknown") (v\(extInfo.version ?? "?"))")
+                    if let container = extInfo.containerBundleIdentifier {
+                        print("Container App: \(container)")
+                    }
+                }
+                if let sys = aux.systemVersion {
+                    print("System SDK: \(sys.platformName) \(sys.formattedSDK ?? "?")")
+                }
+                if let created = aux.creationDate {
+                    print("Created: \(ISO8601DateFormatter().string(from: created))")
+                }
+                print("Timeline Entries (\(aux.entries.count)):")
+                for entry in aux.entries {
+                    print("  [\(entry.index)] \(entry.formattedDate)")
+                }
+                let multiAxes = aux.multiValuedAxes
+                if !multiAxes.isEmpty {
+                    print("Environment Axes (\(aux.environmentPermutationCount) permutations per entry):")
+                    for axis in multiAxes {
+                        print("  • \(axis.key): \(axis.displayValues.joined(separator: " | "))")
+                    }
                 }
             }
         }
@@ -263,6 +287,7 @@ struct InspectCommand: AsyncParsableCommand {
             if diag.containsInteractiveControls || viewMeta?.containsInteractiveControls == true { flags.append("interactive") }
             if diag.containsPrivacySensitive || viewMeta?.containsPrivacyRedactions == true { flags.append("privacy") }
             if diag.containsForegroundLayers || viewMeta?.supportsForeground == true { flags.append("foreground") }
+            if let cr = archive.resolvedCornerRadius(forState: idx) { flags.append(String(format: "r=%.1f", cr)) }
             if let urlStr = viewMeta?.url { flags.append("url=\(urlStr)") }
             let flagSuffix = flags.isEmpty ? "" : " [\(flags.joined(separator: ", "))]"
             print(String(
@@ -276,6 +301,13 @@ struct InspectCommand: AsyncParsableCommand {
                 flagSuffix
             ))
 
+            if hitMap {
+                for region in ChronoHitMapExtractor.extractRegions(in: archive, stateIndex: idx) {
+                    let targetSuffix = region.actionTarget.map { " -> \($0)" } ?? ""
+                    print("      [Hit:\(region.category.rawValue)] \(region.title) @ \(region.formattedFrame)\(targetSuffix)")
+                }
+            }
+
             if displayList, let inspected = archive.inspectedStates[idx] {
                 for node in inspected.rootNodes {
                     for line in node.prettyOutline(indent: 2).split(separator: "\n", omittingEmptySubsequences: false) {
@@ -284,6 +316,146 @@ struct InspectCommand: AsyncParsableCommand {
                 }
             }
         }
+    }
+}
+
+// MARK: - audit
+
+struct AuditCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "audit",
+        abstract: "Audit a Widget (.chrono-timeline) or Live Activity (.activity-archive) for HIG tap targets, 30 MB Jetsam budget, privacy redaction, and multi-surface coverage."
+    )
+
+    @Argument(help: "Path to an archive file (optional when --filter is used to auto-discover from Simulator).")
+    var path: String?
+
+    @Option(name: .shortAndLong, help: "Auto-select the richest Simulator Widget or Live Activity archive matching this substring.")
+    var filter: String?
+
+    @Option(name: .long, help: "Render and export all matrix variant PNGs + audit.json into this directory.")
+    var matrixDir: String?
+
+    @Option(name: .long, help: "Export a self-contained interactive HTML QA report to this file path.")
+    var html: String?
+
+    @Flag(name: .long, help: "Emit machine-readable JSON audit report.")
+    var json: Bool = false
+
+    @Flag(name: .long, help: "Exit with non-zero code if any warning or error finding triggers.")
+    var strict: Bool = false
+
+    func run() async throws {
+        let targetURL = try resolveTargetURL()
+        let matrixOut = matrixDir.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        let htmlOut = html.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        let emitJSON = json
+
+        let auditReport = try await MainActor.run { () -> ChronoArchiveAuditReport in
+            let session = try ChronoArchiveSession(contentsOf: targetURL)
+            let report = ChronoArchiveAuditor.audit(archive: session.binaryArchive)
+
+            if matrixOut != nil || htmlOut != nil {
+                let matrix = try ChronoMatrixRenderer.renderMatrix(session: session, scale: 2.0)
+
+                if let matrixOut {
+                    try FileManager.default.createDirectory(at: matrixOut, withIntermediateDirectories: true)
+                    for (idx, variant) in matrix.variants.enumerated() {
+                        let slug = variant.title
+                            .lowercased()
+                            .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+                        let file = String(format: "%02d-%@.png", idx, slug.isEmpty ? "state-\(variant.stateIndex)" : slug)
+                        try variant.bitmap.pngData.write(to: matrixOut.appendingPathComponent(file), options: .atomic)
+                    }
+                    let enc = JSONEncoder()
+                    enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                    try enc.encode(report).write(to: matrixOut.appendingPathComponent("audit.json"), options: .atomic)
+                    if !emitJSON {
+                        print("Exported \(matrix.variants.count) matrix PNGs + audit.json to \(matrixOut.path)")
+                    }
+                }
+
+                if let htmlOut {
+                    try FileManager.default.createDirectory(
+                        at: htmlOut.deletingLastPathComponent(),
+                        withIntermediateDirectories: true
+                    )
+                    let htmlString = ChronoHTMLReportGenerator.makeSelfContainedHTML(
+                        session: session,
+                        matrix: matrix,
+                        audit: report
+                    )
+                    try Data(htmlString.utf8).write(to: htmlOut, options: .atomic)
+                    if !emitJSON {
+                        print("Exported interactive HTML QA report to \(htmlOut.path)")
+                    }
+                }
+            }
+            return report
+        }
+
+        if emitJSON {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let data = try encoder.encode(auditReport)
+            print(String(decoding: data, as: UTF8.self))
+        } else {
+            let roleStr = auditReport.archiveRole == .liveActivity ? "Live Activity" : "Widget Timeline"
+            print("Audit Target: \(targetURL.lastPathComponent) [\(roleStr)]")
+            print(String(
+                format: "Size: %.1f KB  |  States: %d (%d unique)  |  Attachments: %d  |  Hotspots: %d\n",
+                Double(auditReport.archiveBytes) / 1024.0,
+                auditReport.stateCount,
+                auditReport.uniqueStateCount,
+                auditReport.attachmentCount,
+                auditReport.interactiveRegionCount
+            ))
+            for finding in auditReport.findings {
+                print("  [\(finding.severity.badgeText)] \(finding.ruleID): \(finding.title)")
+                print("         \(finding.detail)")
+                if let rec = finding.recommendation {
+                    print("         Fix: \(rec)")
+                }
+            }
+        }
+
+        if strict && auditReport.warningOrErrorCount > 0 {
+            throw ExitCode(1)
+        }
+    }
+
+    private func resolveTargetURL() throws -> URL {
+        if let path {
+            let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw ValidationError("Archive file does not exist: \(url.path)")
+            }
+            return url
+        }
+        guard let filter, !filter.isEmpty else {
+            throw ValidationError("Provide an archive <path> or --filter <substring> to auto-discover from Simulators.")
+        }
+        let needle = filter.lowercased()
+        let candidates = ChronoDiscoveryService.discoverAll()
+            .flatMap(\.widgetGroups)
+            .filter { wg in
+                let hay = "\(wg.widgetKind) \(wg.displayName ?? "") \(wg.extensionBundleIdentifier ?? "")".lowercased()
+                return hay.contains(needle)
+            }
+            .flatMap(\.items)
+            .filter { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity || $0.artifactKind == .placeholder }
+            .sorted { lhs, rhs in
+                if lhs.artifactKind.sortRank != rhs.artifactKind.sortRank {
+                    return lhs.artifactKind.sortRank < rhs.artifactKind.sortRank
+                }
+                return lhs.fileSize > rhs.fileSize
+            }
+
+        guard let best = candidates.first else {
+            throw ValidationError("No Simulator Widget or Live Activity archive matched --filter '\(filter)'.")
+        }
+        return best.fileURL
     }
 }
 
@@ -439,7 +611,7 @@ struct RenderCommand: AsyncParsableCommand {
 struct SampleCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "sample",
-        abstract: "Write sample .chrono-timeline archives to a directory."
+        abstract: "Write sample .chrono-timeline and .activity-archive files to a directory."
     )
 
     @Argument(help: "Samples to write (default: all). Use --list to see their names.")
@@ -462,7 +634,8 @@ struct SampleCommand: AsyncParsableCommand {
             let samples = SampleArchive.all
             if list {
                 for sample in samples {
-                    print("\(sample.id.padding(toLength: 16, withPad: " ", startingAt: 0))\(sample.name) (\(sample.producer.rawValue))")
+                    let kindSuffix = sample.isLiveActivity ? " · Live Activity" : ""
+                    print("\(sample.id.padding(toLength: 16, withPad: " ", startingAt: 0))\(sample.name) (\(sample.producer.rawValue)\(kindSuffix))")
                 }
                 return
             }

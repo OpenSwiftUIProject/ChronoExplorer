@@ -97,14 +97,31 @@ public enum ChronoDatabaseReader {
                    let decoded = try? KeyedArchiveInspector.decodePlist(from: blob, resolveKeyedArchives: true) {
                     let items = decoded.arrayValue ?? [decoded]
                     for item in items where item != .null {
+                        let resolvedKind: String? = {
+                            if let k = item["kind"]?.stringValue, !k.isEmpty {
+                                return k
+                            }
+                            if let attrStr = item["activityAttributesType"]?.stringValue, !attrStr.isEmpty {
+                                return attrStr
+                            }
+                            if let attrBlob = item["activityAttributesType"]?.dataValue,
+                               let attrPlist = try? KeyedArchiveInspector.decodePlist(from: attrBlob, resolveKeyedArchives: true),
+                               let attrName = attrPlist["attributesType"]?.stringValue,
+                               !attrName.isEmpty {
+                                return attrName
+                            }
+                            return nil
+                        }()
+                        let containerID = item["nativeCBI"]?.stringValue
+                            ?? item["extensionIdentity"]?["containerBundleIdentifier"]?.stringValue
                         descriptors.append(.init(
                             index: rowIndex,
                             cleanBundleIdentifier: cleanID,
                             descriptorType: dtype,
-                            kind: item["kind"]?.stringValue,
+                            kind: resolvedKind,
                             displayName: item["displayName"]?.stringValue,
                             widgetDescription: item["widgetDescription"]?.stringValue,
-                            containerBundleIdentifier: item["nativeCBI"]?.stringValue,
+                            containerBundleIdentifier: containerID,
                             rawPlist: item
                         ))
                         rowIndex += 1

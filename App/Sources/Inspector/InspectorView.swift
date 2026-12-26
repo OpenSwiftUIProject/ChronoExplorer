@@ -6,7 +6,9 @@ struct InspectorView: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("Inspector", selection: $model.inspectorTab) {
-                ForEach(ExplorerModel.InspectorTab.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(ExplorerModel.InspectorTab.allCases) { tab in
+                    Text(label(for: tab)).tag(tab)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -18,6 +20,13 @@ struct InspectorView: View {
         }
     }
 
+    private func label(for tab: ExplorerModel.InspectorTab) -> String {
+        if tab == .audit, let count = model.stage.archive?.audit.warningOrErrorCount, count > 0 {
+            return "Audit (\(count))"
+        }
+        return tab.rawValue
+    }
+
     @ViewBuilder
     private var content: some View {
         if model.inspectorTab == .database {
@@ -26,8 +35,10 @@ struct InspectorView: View {
             switch model.inspectorTab {
             case .states, .database:
                 StatesInspector(stage: model.stage, archive: archive)
+            case .audit:
+                AuditInspector(model: model, stage: model.stage, archive: archive)
             case .displayList:
-                DisplayListInspector(archive: archive, stateIndex: model.stage.stateIndex) { index in
+                DisplayListInspector(stage: model.stage, archive: archive, stateIndex: model.stage.stateIndex) { index in
                     model.stage.attachmentIndex = index
                     model.inspectorTab = .attachments
                 }

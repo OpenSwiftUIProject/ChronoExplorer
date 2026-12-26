@@ -21,6 +21,11 @@ struct StageControls: View {
                 }
             }
             .scrollIndicators(.never)
+            Toggle("Hit Map", systemImage: "viewfinder", isOn: $stage.options.showsHitMap)
+                .toggleStyle(.button)
+                .labelStyle(.iconOnly)
+                .controlSize(.small)
+                .help("Toggle Hit Map Overlay (⇧⌘H)")
             zoomControl
         }
         .padding(.horizontal, 16)
@@ -45,7 +50,7 @@ struct StageControls: View {
     @ViewBuilder
     private func entryPicker(_ coordinate: ChronoAuxiliaryData.StateCoordinate) -> some View {
         if entries.count > 1 {
-            Picker("Entry", selection: Binding(
+            Picker(archive.binary.isLiveActivity ? "Surface" : "Entry", selection: Binding(
                 get: { coordinate.entryIndex },
                 set: { stage.selectEntry($0) }
             )) {

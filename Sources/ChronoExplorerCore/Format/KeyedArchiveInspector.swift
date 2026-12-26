@@ -167,6 +167,11 @@ public enum PlistValue: Sendable, Equatable {
 // MARK: - KeyedArchiveInspector
 
 public enum KeyedArchiveInspector {
+    public static func decodeJSON(from data: Data) throws -> PlistValue {
+        let raw = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        return convertFoundationObject(raw)
+    }
+
     public static func decodePlist(from data: Data, resolveKeyedArchives: Bool = true) throws -> PlistValue {
         let raw = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         let value = convertFoundationObject(raw)

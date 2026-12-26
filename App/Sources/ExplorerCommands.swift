@@ -20,6 +20,9 @@ struct ExplorerCommands: Commands {
             Button("Export Image…") { model.exportImage() }
                 .keyboardShortcut("e")
                 .disabled(stage.archive == nil)
+            Button("Export HTML QA Report…") { model.exportHTMLReport() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(stage.archive == nil)
             Button("Copy Image") { model.copyImage() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(stage.archive == nil)
@@ -35,6 +38,17 @@ struct ExplorerCommands: Commands {
             Button("Next State") { stage.stepState(by: 1) }
                 .keyboardShortcut("]")
                 .disabled(!stage.hasMultipleStates)
+            Divider()
+            Button(stage.renderer == .matrix ? "Exit Matrix View" : "Matrix Contact Sheet") {
+                stage.renderer = (stage.renderer == .matrix) ? .live : .matrix
+            }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+            .disabled(stage.archive == nil)
+            Button(stage.options.showsHitMap ? "Hide Hit Map Overlay" : "Show Hit Map Overlay") {
+                stage.options.showsHitMap.toggle()
+            }
+            .keyboardShortcut("h", modifiers: [.command, .shift])
+            .disabled(stage.archive == nil)
             Divider()
             Button("Zoom In") { stage.zoom(by: 1) }
                 .keyboardShortcut("+")

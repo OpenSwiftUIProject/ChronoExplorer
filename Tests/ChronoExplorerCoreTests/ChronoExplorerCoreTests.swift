@@ -111,4 +111,68 @@ struct ChronoExplorerCoreTests {
         let cleaned = ChronoDatabaseReader.cleanIdentifier("Ƭ\u{01}&::com.apple.Bridge.BridgeWidgetExtension")
         #expect(cleaned == "com.apple.Bridge.BridgeWidgetExtension")
     }
+
+    @Test("Parses iOS 18.5 Live Activity CompositeViewStates JSON auxiliary metadata")
+    func parsesLiveActivityCompositeJSONMetadata() throws {
+        // Test both alternating [Int, Metadata] array and String-keyed dictionary representations
+        let json: [String: Any] = [
+            "payloadID": "FLIGHT-UA888",
+            "isAlerting": true,
+            "isChatty": false,
+            "startViewIndexForRight": 2,
+            "left": [
+                "id": "550E8400-E29B-41D4-A716-446655440000",
+                "archivedFamily": 1,
+                "viewTags": ["listItem"],
+                "environment": [
+                    "colorScheme": ["light", "dark"],
+                ],
+                "viewEntryMetadataByViewIndex": [
+                    0,
+                    [
+                        "metrics": ["bounds": [[0, 0], [370, 160]], "cornerRadius": 23.5],
+                        "containsPrivacyRedactions": true,
+                        "archivedFamily": 1,
+                    ],
+                    1,
+                    [
+                        "metrics": ["bounds": [[0, 0], [370, 160]], "cornerRadius": 23.5],
+                        "containsPrivacyRedactions": true,
+                        "archivedFamily": 1,
+                    ],
+                ],
+            ],
+            "right": [
+                "environment": ["colorScheme": ["dark"]],
+                "widgetURL": "airline://flight/UA888",
+                "viewEntryMetadataByViewIndex": [
+                    "0": ["metrics": ["bounds": [[0, 0], [370, 156]], "cornerRadius": 42.0], "containsPrivacyRedactions": false],
+                    "1": ["metrics": ["bounds": [[0, 0], [64, 37]], "cornerRadius": 18.5], "containsPrivacyRedactions": false],
+                    "2": ["metrics": ["bounds": [[0, 0], [64, 37]], "cornerRadius": 18.5], "containsPrivacyRedactions": false],
+                    "3": ["metrics": ["bounds": [[0, 0], [37, 37]], "cornerRadius": 18.5], "containsPrivacyRedactions": false],
+                ],
+            ],
+        ]
+
+        let data = try JSONSerialization.data(withJSONObject: json)
+        let aux = try ChronoAuxiliaryData.parse(from: data, totalStates: 6)
+
+        #expect(aux.isLiveActivity)
+        #expect(aux.liveActivity?.payloadID == "FLIGHT-UA888")
+        #expect(aux.liveActivity?.isAlerting == true)
+        #expect(aux.liveActivity?.hasDynamicIsland == true)
+        #expect(aux.liveActivity?.jindoWidgetURL == "airline://flight/UA888")
+        #expect(aux.liveActivity?.surfaces.count == 6)
+
+        #expect(aux.liveActivitySurface(forState: 0)?.surface == .lockScreenBanner)
+        #expect(aux.metricsSize(forState: 0) == CGSize(width: 370, height: 160))
+        #expect(aux.cornerRadius(forState: 0) == 23.5)
+
+        #expect(aux.liveActivitySurface(forState: 2)?.surface == .dynamicIslandExpanded)
+        #expect(aux.cornerRadius(forState: 2) == 42.0)
+        #expect(aux.liveActivitySurface(forState: 3)?.surface == .dynamicIslandCompactLeading)
+        #expect(aux.liveActivitySurface(forState: 4)?.surface == .dynamicIslandCompactTrailing)
+        #expect(aux.liveActivitySurface(forState: 5)?.surface == .dynamicIslandMinimal)
+        #expect(aux.metricsSize(forState: 5) == CGSize(width: 37, height: 37))
+    }
 }
