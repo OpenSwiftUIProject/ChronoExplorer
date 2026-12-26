@@ -24,8 +24,13 @@ struct StatesInspector: View {
             Section("Selected State") {
                 let diagnostics = archive.session.diagnostics(forState: stage.stateIndex)
                 let metadata = metadata(for: stage.stateIndex)
+                let size = archive.session.defaultSize(forState: stage.stateIndex)
+                LabeledContent("Size", value: String(format: "%.0f × %.0f pt", size.width, size.height))
+                LabeledContent("Corner radius", value: String(format: "%.1f pt", archive.session.defaultCornerRadius(forState: stage.stateIndex)))
                 LabeledContent("Interactive", value: yesNo(
-                    diagnostics.containsInteractiveControls || metadata?.containsInteractiveControls == true
+                    diagnostics.containsInteractiveControls
+                        || metadata?.containsInteractiveControls == true
+                        || stage.hitRegions.contains { $0.category == .interactive }
                 ))
                 LabeledContent("Private content", value: yesNo(
                     diagnostics.containsPrivacySensitive || metadata?.containsPrivacyRedactions == true
@@ -35,6 +40,31 @@ struct StatesInspector: View {
                 ))
                 if let url = metadata?.url {
                     LabeledContent("URL", value: url)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            if let live = archive.auxiliary?.liveActivity {
+                Section("Live Activity") {
+                    LabeledContent("Payload ID", value: live.payloadID)
+                    if let surface = stage.liveActivitySurface {
+                        LabeledContent("Surface", value: surface.surface.displayName)
+                    }
+                    LabeledContent(
+                        "Dynamic Island",
+                        value: live.hasDynamicIsland ? "Configured (state \(live.startViewIndexForJindo + 1))" : "None"
+                    )
+                    LabeledContent("Alerting", value: yesNo(live.isAlerting))
+                    if let activityID = live.activityID {
+                        LabeledContent("Activity ID", value: activityID)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if let url = live.jindoWidgetURL {
+                        LabeledContent("Jindo URL", value: url)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
             }
             Section("Archive") {

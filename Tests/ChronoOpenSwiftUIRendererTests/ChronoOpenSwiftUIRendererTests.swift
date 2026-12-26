@@ -7,24 +7,53 @@ import Testing
 
 @Suite("ChronoOpenSwiftUIRenderer Tests")
 struct ChronoOpenSwiftUIRendererTests {
-    @Test("Every sample archive decodes, hosts, and rasterizes in each state")
+    @Test("Every sample archive decodes, hosts, audits, and rasterizes in each state")
     @MainActor
     func playsBackSampleArchives() throws {
         for sample in SampleArchive.all {
             let session = try ChronoArchiveSession(data: sample.makeData())
             let auxiliary = try #require(session.binaryArchive.auxiliaryData)
-            #expect(auxiliary.multiValuedAxes.map(\.key) == ["colorScheme"])
-            #expect(session.stateCount == auxiliary.entries.count * 2)
+            let audit = ChronoArchiveAuditor.audit(archive: session.binaryArchive)
+            #expect(!audit.findings.contains { $0.severity == .error })
+
+            if sample.isLiveActivity {
+                #expect(audit.warningOrErrorCount == 0)
+                #expect(session.binaryArchive.isLiveActivity)
+                #expect(session.stateCount == 7)
+                #expect(auxiliary.liveActivity?.hasDynamicIsland == true)
+
+                let regions = ChronoHitMapExtractor.extractRegions(in: session.binaryArchive, stateIndex: 0)
+                let interactive = regions.filter { $0.category == .interactive }
+                #expect(!interactive.isEmpty)
+                #expect(interactive.first?.actionTarget == "openswiftui-sample://delivery/ORD-2049/track")
+
+                let matrix = try ChronoMatrixRenderer.renderMatrix(session: session, scale: 2)
+                #expect(matrix.variants.count >= 7)
+                let html = ChronoHTMLReportGenerator.makeSelfContainedHTML(
+                    session: session,
+                    matrix: matrix,
+                    audit: audit,
+                    title: sample.name
+                )
+                #expect(html.contains("data:image/png;base64,"))
+            } else {
+                #expect(auxiliary.multiValuedAxes.map(\.key) == ["colorScheme"])
+                #expect(session.stateCount == auxiliary.entries.count * 2)
+            }
 
             for state in 0..<session.stateCount {
+                let expectedSize = session.defaultSize(forState: state)
                 let diagnostics = session.diagnostics(forState: state)
                 #expect(diagnostics.decodeError == nil)
-                #expect(diagnostics.resolvedSize == sample.family.defaultPointSize)
+                #expect(diagnostics.resolvedSize == expectedSize)
                 #expect(session.binaryArchive.hasDrawablePrimitives(forState: state))
-                #expect(auxiliary.isDarkAppearance(stateIndex: state) == !state.isMultiple(of: 2))
+                if !sample.isLiveActivity {
+                    #expect(expectedSize == sample.family.defaultPointSize)
+                    #expect(auxiliary.isDarkAppearance(stateIndex: state) == !state.isMultiple(of: 2))
+                }
 
                 let bitmap = try session.renderBitmap(configuration: .init(stateIndex: state), scale: 2)
-                #expect(bitmap.cgImage.width == Int(sample.family.defaultPointSize.width) * 2)
+                #expect(bitmap.cgImage.width == Int(expectedSize.width) * 2)
                 #expect(bitmap.pngData.starts(with: Data([0x89, 0x50, 0x4E, 0x47])))
             }
 
@@ -41,7 +70,7 @@ struct ChronoOpenSwiftUIRendererTests {
         let candidates = groups
             .flatMap(\.widgetGroups)
             .flatMap(\.items)
-            .filter { $0.artifactKind == .timeline || $0.artifactKind == .placeholder }
+            .filter { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity || $0.artifactKind == .placeholder }
             .prefix(5)
 
         guard !candidates.isEmpty else {

@@ -8,6 +8,7 @@ import SwiftUI
 struct ArchiveCanvas: View {
     @Bindable var stage: StageModel
     let archive: StageModel.LoadedArchive
+    let inspectRegion: (ChronoHitRegion) -> Void
     let inspectAttachment: (Int) -> Void
 
     @State private var zoomAtGestureStart: CGFloat?
@@ -19,20 +20,27 @@ struct ArchiveCanvas: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ScrollView([.horizontal, .vertical]) {
-                HStack(alignment: .top, spacing: 32) {
-                    if stage.renderer == .comparison, let snapshot {
-                        captioned { Text("OpenSwiftUI") } content: { widget }
-                        captioned { snapshotCaption(snapshot) } content: {
-                            card { Image(nsImage: snapshot.image).resizable() }
+        ZStack(alignment: .bottom) {
+            GeometryReader { proxy in
+                ScrollView([.horizontal, .vertical]) {
+                    HStack(alignment: .top, spacing: 32) {
+                        if stage.renderer == .comparison, let snapshot {
+                            captioned { Text("OpenSwiftUI") } content: { widget }
+                            captioned { snapshotCaption(snapshot) } content: {
+                                card(showsHitOverlay: false) { Image(nsImage: snapshot.image).resizable() }
+                            }
+                        } else {
+                            widget
                         }
-                    } else {
-                        widget
                     }
+                    .padding(40)
+                    .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
                 }
-                .padding(40)
-                .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
+            }
+
+            if stage.options.showsHitMap {
+                hitMapBanner
+                    .padding(12)
             }
         }
         .background(StageBackdrop(style: stage.options.backdrop))
@@ -50,7 +58,7 @@ struct ArchiveCanvas: View {
     @ViewBuilder
     private var widget: some View {
         let factories = archive.binary.externalLeafViewFactories(forState: stage.stateIndex)
-        card {
+        card(showsHitOverlay: stage.options.showsHitMap) {
             if let error = archive.session.diagnostics(forState: stage.stateIndex).decodeError {
                 CanvasMessage(title: "This state couldn’t be decoded", detail: error)
             } else if !factories.isEmpty && !archive.binary.hasDrawablePrimitives(forState: stage.stateIndex) {
@@ -67,22 +75,148 @@ struct ArchiveCanvas: View {
         }
     }
 
-    private func card(@ViewBuilder content: () -> some View) -> some View {
+    private func card(showsHitOverlay: Bool, @ViewBuilder content: () -> some View) -> some View {
         let shape = RoundedRectangle(cornerRadius: stage.cornerRadius, style: .continuous)
-        return content()
-            .frame(width: size.width, height: size.height)
-            .background(stage.options.showsPlatter ? platter : .clear)
-            .clipShape(shape)
-            .overlay {
-                if stage.options.showsBounds {
-                    Rectangle().strokeBorder(.red, lineWidth: 1 / stage.zoomScale)
+        let usesIslandBezel = stage.isDynamicIslandSurface && stage.options.showsPlatter
+        let bezelPadding: CGFloat = usesIslandBezel ? 8 : 0
+
+        let inner = ZStack(alignment: .topLeading) {
+            content()
+                .frame(width: size.width, height: size.height)
+                .background(stage.options.showsPlatter ? platter : .clear)
+                .clipShape(shape)
+
+            if showsHitOverlay {
+                hitMapOverlay
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .overlay {
+            if stage.options.showsBounds {
+                Rectangle().strokeBorder(.red, lineWidth: 1 / stage.zoomScale)
+            }
+        }
+
+        return Group {
+            if usesIslandBezel {
+                inner
+                    .padding(bezelPadding)
+                    .background(
+                        Color.black,
+                        in: RoundedRectangle(cornerRadius: stage.cornerRadius + bezelPadding, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: stage.cornerRadius + bezelPadding, style: .continuous)
+                            .strokeBorder(.white.opacity(0.18), lineWidth: 0.75)
+                    )
+            } else {
+                inner
+            }
+        }
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+        .scaleEffect(stage.zoomScale)
+        .frame(
+            width: (size.width + bezelPadding * 2) * stage.zoomScale,
+            height: (size.height + bezelPadding * 2) * stage.zoomScale
+        )
+    }
+
+    private var hitMapOverlay: some View {
+        let ordered = stage.hitRegions.sorted { lhs, rhs in
+            if lhs.category == .interactive && rhs.category != .interactive { return false }
+            if rhs.category == .interactive && lhs.category != .interactive { return true }
+            return lhs.area > rhs.area
+        }
+
+        return ZStack(alignment: .topLeading) {
+            ForEach(ordered) { region in
+                let isHighlighted = (stage.hoveredHitRegionID == region.id)
+                    || (stage.hoveredHitRegionID == nil && stage.selectedHitRegionID == region.id)
+                let tint = hitColor(for: region.category)
+
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(isHighlighted ? tint.opacity(0.18) : .clear)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(
+                                tint,
+                                style: StrokeStyle(
+                                    lineWidth: (isHighlighted ? 2 : 1) / max(1, stage.zoomScale * 0.7),
+                                    dash: isHighlighted ? [] : [4, 2.5]
+                                )
+                            )
+                    )
+                    .frame(width: region.frame.width, height: region.frame.height)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        if inside {
+                            stage.hoveredHitRegionID = region.id
+                        } else if stage.hoveredHitRegionID == region.id {
+                            stage.hoveredHitRegionID = nil
+                        }
+                    }
+                    .onTapGesture {
+                        inspectRegion(region)
+                    }
+                    .offset(x: region.frame.origin.x, y: region.frame.origin.y)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var hitMapBanner: some View {
+        if let region = stage.activeHitRegion {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(hitColor(for: region.category))
+                    .frame(width: 8, height: 8)
+                Text(region.title)
+                    .font(.caption.weight(.semibold))
+                Text(region.formattedFrame)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if let target = region.actionTarget {
+                    Text(target)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 280)
+                }
+                if let attachmentIndex = region.attachmentIndex {
+                    Button("#\(attachmentIndex)") {
+                        inspectAttachment(attachmentIndex)
+                    }
+                    .controlSize(.mini)
                 }
             }
-            .scaleEffect(stage.zoomScale)
-            .frame(width: size.width * stage.zoomScale, height: size.height * stage.zoomScale)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.regularMaterial, in: Capsule())
+        } else {
+            Text("\(stage.hitRegions.count) inspectable regions — hover or click any box on the canvas")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(.regularMaterial, in: Capsule())
+        }
+    }
+
+    private func hitColor(for category: ChronoHitRegion.Category) -> Color {
+        switch category {
+        case .interactive: .orange
+        case .animation: .purple
+        case .externalView: .red
+        case .text, .image, .drawing, .shape: .green
+        }
     }
 
     private var platter: Color {
+        if stage.isDynamicIslandSurface {
+            return .black
+        }
         if stage.isAccessoryOrVibrant {
             return Color(white: 0.14)
         }

@@ -12,6 +12,7 @@ final class SourceLibrary {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All Files"
         case timelines = "Timelines"
+        case activities = "Live Activities"
         case placeholders = "Placeholders"
         case other = "Other"
 
@@ -21,8 +22,9 @@ final class SourceLibrary {
             switch self {
             case .all: true
             case .timelines: kind == .timeline || kind == .standaloneArchive
+            case .activities: kind == .liveActivity
             case .placeholders: kind == .placeholder
-            case .other: ![.timeline, .standaloneArchive, .placeholder].contains(kind)
+            case .other: ![.timeline, .liveActivity, .standaloneArchive, .placeholder].contains(kind)
             }
         }
     }

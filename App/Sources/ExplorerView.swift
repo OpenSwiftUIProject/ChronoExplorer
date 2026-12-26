@@ -47,7 +47,7 @@ struct ExplorerView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .help("Live plays animations. Image rasterizes one frame. Compare shows the system’s cached snapshot.")
+                .help("Live plays animations. Image rasterizes one frame. Matrix renders every key permutation. Compare shows the system’s cached snapshot.")
             }
             ToolbarItem {
                 DisplayOptionsMenu(options: $model.stage.options)
@@ -56,6 +56,9 @@ struct ExplorerView: View {
                 Menu("Export", systemImage: "square.and.arrow.up") {
                     Button("Copy Image") { model.copyImage() }
                     Button("Export Image…") { model.exportImage() }
+                    Divider()
+                    Button("Export Matrix Images…") { model.exportMatrixImages() }
+                    Button("Export HTML QA Report…") { model.exportHTMLReport() }
                     Divider()
                     Button("Show in Finder") { model.revealFile() }
                 }
@@ -82,6 +85,7 @@ private struct DisplayOptionsMenu: View {
             Toggle("Widget Background", isOn: $options.showsPlatter)
             Toggle("Rounded Corners", isOn: $options.clipsCorners)
             Toggle("Bounds", isOn: $options.showsBounds)
+            Toggle("Hit Map Overlay", isOn: $options.showsHitMap)
             Divider()
             Toggle("Hide Removable Background", isOn: $options.hidesRemovableBackground)
             Toggle("Redact Private Content", isOn: $options.redactsPrivateContent)

@@ -12,19 +12,28 @@ struct StageView: View {
             ContentUnavailableView {
                 Label("No Archive Selected", systemImage: "clock")
             } description: {
-                Text("Choose a widget in the sidebar, or drop a .chrono-timeline file here.")
+                Text("Choose a widget or Live Activity in the sidebar, or drop a .chrono-timeline or .activity-archive file here.")
             } actions: {
                 Button("Open…") { model.presentOpenPanel() }
             }
         case .archive(let archive):
-            VStack(spacing: 0) {
-                ArchiveCanvas(stage: stage, archive: archive) { index in
-                    stage.attachmentIndex = index
-                    model.inspectorTab = .attachments
-                    model.isInspectorPresented = true
+            if stage.renderer == .matrix {
+                MatrixCanvas(model: model, stage: stage, archive: archive)
+            } else {
+                VStack(spacing: 0) {
+                    ArchiveCanvas(
+                        stage: stage,
+                        archive: archive,
+                        inspectRegion: { model.inspectHitRegion($0) },
+                        inspectAttachment: { index in
+                            stage.attachmentIndex = index
+                            model.inspectorTab = .attachments
+                            model.isInspectorPresented = true
+                        }
+                    )
+                    Divider()
+                    StageControls(stage: stage, archive: archive)
                 }
-                Divider()
-                StageControls(stage: stage, archive: archive)
             }
         case .propertyList(let plist):
             ScrollView {

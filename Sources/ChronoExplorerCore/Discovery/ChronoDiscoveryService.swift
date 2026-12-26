@@ -7,6 +7,7 @@ import ImageIO
 public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable {
     public enum ArtifactKind: String, Sendable, Equatable, Hashable, CaseIterable {
         case timeline = "Timeline"
+        case liveActivity = "Live Activity"
         case placeholder = "Placeholder"
         case snapshotArchive = "Snapshot Archive"
         case controls = "Controls"
@@ -16,7 +17,7 @@ public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable 
 
         public var sortRank: Int {
             switch self {
-            case .timeline, .standaloneArchive: return 0
+            case .timeline, .liveActivity, .standaloneArchive: return 0
             case .snapshotArchive: return 1
             case .controls: return 2
             case .snapshotBitmap: return 3
@@ -28,6 +29,7 @@ public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable 
         public var symbolName: String {
             switch self {
             case .timeline: return "clock.arrow.circlepath"
+            case .liveActivity: return "bolt.badge.clock.fill"
             case .placeholder: return "rectangle.dashed"
             case .snapshotArchive: return "camera.viewfinder"
             case .controls: return "switch.2"
@@ -50,6 +52,16 @@ public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable 
     public var pairedSnapshotURLs: [URL]
 
     public var title: String {
+        if artifactKind == .liveActivity {
+            if let size = metrics.size {
+                return String(format: "Banner + Dynamic Island (%.0f pt)", size.width)
+            }
+            let base = fileURL.deletingPathExtension().lastPathComponent
+            if base.isEmpty || base.contains("-w:") {
+                return "Banner + Dynamic Island"
+            }
+            return base
+        }
         if let family = metrics.family {
             if let size = metrics.size {
                 return String(format: "%@ (%.0f×%.0f)", family, size.width, size.height)
@@ -204,11 +216,16 @@ public enum ChronoDiscoveryService {
             let sqlURL = dataDir.appendingPathComponent("Library/chronod/chrono.sql")
             let dbSummary = fm.fileExists(atPath: sqlURL.path) ? (try? ChronoDatabaseReader.readDatabase(at: sqlURL)) : nil
 
+            let allDescriptors = dbSummary?.descriptors ?? []
             var descriptorByKind: [String: ChronoDatabaseSummary.DescriptorRecord] = [:]
+            var activityDescriptorsByExtension: [String: [ChronoDatabaseSummary.DescriptorRecord]] = [:]
             if let dbSummary {
                 for desc in dbSummary.descriptors {
                     if let kind = desc.kind, descriptorByKind[kind] == nil {
                         descriptorByKind[kind] = desc
+                    }
+                    if desc.descriptorType == 1 {
+                        activityDescriptorsByExtension[desc.cleanBundleIdentifier, default: []].append(desc)
                     }
                 }
             }
@@ -243,10 +260,20 @@ public enum ChronoDiscoveryService {
                     scanChronoSystemDataDirectory(
                         chronoRoot,
                         extensionBundleID: extBundleID,
+                        allDescriptors: allDescriptors,
                         descriptorByKind: descriptorByKind,
+                        activityDescriptorsByExtension: activityDescriptorsByExtension,
                         snapshotsByKind: snapshotsByKind,
                         into: &itemsByKind
                     )
+                }
+            }
+
+            // Scan chronod replicator / cache directories for remote or cached .activity-archive files
+            let replicatorRoot = dataDir.appendingPathComponent("Library/chronod/replicator", isDirectory: true)
+            if fm.fileExists(atPath: replicatorRoot.path) {
+                for item in scanArbitraryDirectory(replicatorRoot, maxDepth: 5) where item.artifactKind == .liveActivity {
+                    itemsByKind[item.widgetKind, default: []].append(item)
                 }
             }
 
@@ -286,17 +313,20 @@ public enum ChronoDiscoveryService {
                     }
                     return lhs.fileURL.lastPathComponent < rhs.fileURL.lastPathComponent
                 }
+                let resolvedTitle = desc?.displayName
+                    ?? items.compactMap(\.displayName).first
+                    ?? Self.friendlyWidgetName(for: kind)
                 return ChronoSourceGroup.WidgetGroup(
                     id: "\(udid)::\(kind)",
                     widgetKind: kind,
-                    displayName: desc?.displayName,
+                    displayName: resolvedTitle == kind ? nil : resolvedTitle,
                     widgetDescription: desc?.widgetDescription,
                     extensionBundleIdentifier: extID,
                     items: sortedItems
                 )
             }.sorted { lhs, rhs in
-                let lhsHasTimeline = lhs.items.contains { $0.artifactKind == .timeline }
-                let rhsHasTimeline = rhs.items.contains { $0.artifactKind == .timeline }
+                let lhsHasTimeline = lhs.items.contains { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity }
+                let rhsHasTimeline = rhs.items.contains { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity }
                 if lhsHasTimeline != rhsHasTimeline {
                     return lhsHasTimeline && !rhsHasTimeline
                 }
@@ -322,8 +352,8 @@ public enum ChronoDiscoveryService {
         }
 
         return results.sorted { lhs, rhs in
-            let lhsTimelines = lhs.widgetGroups.flatMap(\.items).filter { $0.artifactKind == .timeline }.count
-            let rhsTimelines = rhs.widgetGroups.flatMap(\.items).filter { $0.artifactKind == .timeline }.count
+            let lhsTimelines = lhs.widgetGroups.flatMap(\.items).filter { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity }.count
+            let rhsTimelines = rhs.widgetGroups.flatMap(\.items).filter { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity }.count
             if case .simulator(_, _, let lb) = lhs.sourceType,
                case .simulator(_, _, let rb) = rhs.sourceType,
                lb != rb {
@@ -339,6 +369,70 @@ public enum ChronoDiscoveryService {
         }
     }
 
+    public static func friendlyWidgetName(for kind: String) -> String {
+        switch kind {
+        case "com.apple.Maps": return "Apple Maps"
+        case "com.apple.mobileslideshow.PhotosReliveWidget": return "Photos Memories"
+        case "today": return "Apple News Today"
+        case "com.apple.CalendarWidget.CalendarUpNextWidget": return "Calendar Up Next"
+        case "com.apple.ScreenTimeWidgetApplication": return "Screen Time Activity"
+        case "com.apple.reminders.widget": return "Reminders"
+        case "liveactivitylab": return "Live Activity Lab"
+        default:
+            if let activityTitle = humanizeActivityAttributesName(kind) {
+                return activityTitle
+            }
+            if let reverseDNSTitle = humanizeReverseDNSIdentifier(kind) {
+                return reverseDNSTitle
+            }
+            return kind
+        }
+    }
+
+    private static func humanizeReverseDNSIdentifier(_ raw: String) -> String? {
+        guard raw.contains(".") else { return nil }
+        let ignored: Set<String> = [
+            "com", "org", "net", "io", "app", "dev", "apple",
+            "openswiftuiproject", "openswiftui", "project", "rg", "g",
+            "widget", "widgets", "widgetextension", "extension", "example", "examples",
+        ]
+        let rawParts = raw.split(separator: ".").map(String.init)
+        let meaningful = rawParts.filter { !ignored.contains($0.lowercased()) }
+        let chosen = meaningful.isEmpty ? Array(rawParts.suffix(2)) : Array(meaningful.suffix(2))
+        let formatted = chosen.map { token -> String in
+            let lower = token.lowercased()
+            if lower == "chronoarchivekit" { return "ChronoArchiveKit" }
+            if lower == "wishwidget" { return "Wish Widget" }
+            if lower == "liveactivitylab" { return "Live Activity Lab" }
+            let spaced = token
+                .replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+                .replacingOccurrences(of: "([A-Za-z])([0-9]+)", with: "$1 $2", options: .regularExpression)
+                .replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression)
+            if spaced.first?.isLowercase == true {
+                return spaced.prefix(1).uppercased() + spaced.dropFirst()
+            }
+            return spaced
+        }
+        let joined = formatted.joined(separator: " · ")
+        return joined.isEmpty ? nil : joined
+    }
+
+    private static func humanizeActivityAttributesName(_ raw: String) -> String? {
+        var trimmed = raw
+        if trimmed.hasSuffix("ActivityAttributes") && trimmed.count > "ActivityAttributes".count {
+            trimmed.removeLast("ActivityAttributes".count)
+        } else if trimmed.hasSuffix("Attributes") && trimmed.count > "Attributes".count {
+            trimmed.removeLast("Attributes".count)
+        } else {
+            return nil
+        }
+        let spaced = trimmed.replacingOccurrences(
+            of: "([a-z0-9])([A-Z])",
+            with: "$1 $2",
+            options: .regularExpression
+        )
+        return spaced.isEmpty ? nil : spaced
+    }
     public static func discoverMacOSLocal(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> ChronoSourceGroup? {
@@ -383,6 +477,8 @@ public enum ChronoDiscoveryService {
             if url.path.contains("/placeholders/") { .placeholder }
             else if url.path.contains("/snapshots/") { .snapshotArchive }
             else { .timeline }
+        case "activity-archive":
+            .liveActivity
         case "chrono-controls":
             .controls
         case "chrono-relevance":
@@ -409,7 +505,7 @@ public enum ChronoDiscoveryService {
     public static func scanArbitraryDirectory(_ directory: URL, maxDepth: Int = 5) -> [ChronoDiscoveredItem] {
         let fm = FileManager.default
         let supportedExts: Set<String> = [
-            "chrono-timeline", "chrono-controls", "chrono-relevance", "snapshot", "caar",
+            "chrono-timeline", "activity-archive", "chrono-controls", "chrono-relevance", "snapshot", "caar",
         ]
         var found: [ChronoDiscoveredItem] = []
         let baseComponents = directory.standardizedFileURL.pathComponents.count
@@ -440,17 +536,24 @@ public enum ChronoDiscoveryService {
     private static func scanChronoSystemDataDirectory(
         _ chronoRoot: URL,
         extensionBundleID: String?,
+        allDescriptors: [ChronoDatabaseSummary.DescriptorRecord],
         descriptorByKind: [String: ChronoDatabaseSummary.DescriptorRecord],
+        activityDescriptorsByExtension: [String: [ChronoDatabaseSummary.DescriptorRecord]],
         snapshotsByKind: [String: [URL]],
         into itemsByKind: inout [String: [ChronoDiscoveredItem]]
     ) {
         let fm = FileManager.default
         let subdirs: [(String, ChronoDiscoveredItem.ArtifactKind)] = [
             ("timelines", .timeline),
+            ("activities", .liveActivity),
             ("placeholders", .placeholder),
             ("snapshots", .snapshotArchive),
             ("controls", .controls),
         ]
+
+        func isChronoArchiveExtension(_ ext: String) -> Bool {
+            ext.hasPrefix("chrono-") || ext == "activity-archive"
+        }
 
         for (folder, artifactKind) in subdirs {
             let folderURL = chronoRoot.appendingPathComponent(folder, isDirectory: true)
@@ -460,13 +563,24 @@ public enum ChronoDiscoveryService {
             for kindDir in kindDirs {
                 var isDir: ObjCBool = false
                 if fm.fileExists(atPath: kindDir.path, isDirectory: &isDir), isDir.boolValue {
-                    let widgetKind = kindDir.lastPathComponent
-                    let desc = descriptorByKind[widgetKind]
-                    let pairedSnaps = snapshotsByKind[widgetKind] ?? []
-                    guard let files = try? fm.contentsOfDirectory(at: kindDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-                        continue
+                    let rawFolderKind = kindDir.lastPathComponent
+                    // chronod front-truncates >50-char widgetKind folder names on disk; match full kind by suffix when needed
+                    let matchedDesc = descriptorByKind[rawFolderKind] ?? (
+                        rawFolderKind.count >= 45
+                            ? allDescriptors.first(where: { $0.kind?.hasSuffix(rawFolderKind) == true })
+                            : nil
+                    )
+                    let widgetKind = matchedDesc?.kind ?? rawFolderKind
+                    let desc = matchedDesc
+                    let pairedSnaps = snapshotsByKind[widgetKind] ?? snapshotsByKind[rawFolderKind] ?? []
+                    let candidateFiles: [URL]
+                    if artifactKind == .liveActivity {
+                        // ChronoKit.ActivityCacheURLProvider nests under activities/<targetID>/<variantID>.activity-archive
+                        candidateFiles = scanArbitraryDirectory(kindDir, maxDepth: 3).map(\.fileURL)
+                    } else {
+                        candidateFiles = (try? fm.contentsOfDirectory(at: kindDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
                     }
-                    for file in files where file.pathExtension.hasPrefix("chrono-") {
+                    for file in candidateFiles where isChronoArchiveExtension(file.pathExtension) {
                         let attrs = try? fm.attributesOfItem(atPath: file.path)
                         let metrics = ChronoFilenameMetrics.parse(filename: file.lastPathComponent)
                         let matchingSnaps = pairedSnaps.filter { snap in
@@ -485,16 +599,36 @@ public enum ChronoDiscoveryService {
                             pairedSnapshotURLs: matchingSnaps
                         ))
                     }
-                } else if kindDir.pathExtension.hasPrefix("chrono-") {
-                    let widgetKind = kindDir.deletingPathExtension().lastPathComponent
+                } else if isChronoArchiveExtension(kindDir.pathExtension) {
+                    let rawStem = kindDir.deletingPathExtension().lastPathComponent
+                    let metrics = ChronoFilenameMetrics.parse(filename: kindDir.lastPathComponent)
+                    let activityDesc = (artifactKind == .liveActivity)
+                        ? extensionBundleID.flatMap { activityDescriptorsByExtension[$0]?.first }
+                        : nil
+                    let widgetKind: String = {
+                        if let actKind = activityDesc?.kind, !actKind.isEmpty {
+                            return actKind
+                        }
+                        if artifactKind == .liveActivity, rawStem.contains("-w:") {
+                            if let ext = extensionBundleID,
+                               let shortExt = ext.split(separator: ".").dropLast().last ?? ext.split(separator: ".").last {
+                                return String(shortExt)
+                            }
+                            return "LiveActivity"
+                        }
+                        return rawStem
+                    }()
+                    let resolvedDisplayName = descriptorByKind[widgetKind]?.displayName
+                        ?? activityDesc?.displayName
+                        ?? humanizeActivityAttributesName(widgetKind)
                     let attrs = try? fm.attributesOfItem(atPath: kindDir.path)
                     itemsByKind[widgetKind, default: []].append(ChronoDiscoveredItem(
                         fileURL: kindDir,
                         artifactKind: artifactKind,
                         widgetKind: widgetKind,
                         extensionBundleIdentifier: extensionBundleID,
-                        displayName: descriptorByKind[widgetKind]?.displayName,
-                        metrics: ChronoFilenameMetrics.parse(filename: kindDir.lastPathComponent),
+                        displayName: resolvedDisplayName,
+                        metrics: metrics,
                         fileSize: (attrs?[.size] as? Int64) ?? 0,
                         modificationDate: attrs?[.modificationDate] as? Date,
                         pairedSnapshotURLs: []

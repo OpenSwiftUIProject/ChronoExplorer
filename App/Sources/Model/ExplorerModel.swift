@@ -1,5 +1,6 @@
 import AppKit
 import ChronoExplorerCore
+import ChronoOpenSwiftUIRenderer
 import Observation
 import UniformTypeIdentifiers
 
@@ -11,6 +12,7 @@ import UniformTypeIdentifiers
 final class ExplorerModel {
     enum InspectorTab: String, CaseIterable, Identifiable {
         case states = "States"
+        case audit = "Audit"
         case displayList = "Display List"
         case attachments = "Attachments"
         case database = "Database"
@@ -37,7 +39,7 @@ final class ExplorerModel {
 
     var title: String {
         guard let item = stage.item else { return "Chrono Explorer" }
-        return item.displayName ?? item.widgetKind
+        return item.displayName ?? ChronoDiscoveryService.friendlyWidgetName(for: item.widgetKind)
     }
 
     var subtitle: String {
@@ -45,8 +47,13 @@ final class ExplorerModel {
             return stage.item?.fileURL.lastPathComponent ?? ""
         }
         let size = archive.session.defaultSize(forState: stage.stateIndex)
-        let family = archive.binary.filenameMetrics?.family ?? archive.auxiliary?.widget?.familyName
-        return [family, String(format: "%.0f × %.0f", size.width, size.height)]
+        let label: String?
+        if archive.binary.isLiveActivity {
+            label = stage.liveActivitySurface?.surface.displayName ?? "Live Activity"
+        } else {
+            label = archive.binary.filenameMetrics?.family ?? archive.auxiliary?.widget?.familyName
+        }
+        return [label, String(format: "%.0f × %.0f", size.width, size.height)]
             .compactMap { $0 }
             .joined(separator: ", ")
     }
@@ -101,6 +108,12 @@ final class ExplorerModel {
         isInspectorPresented = true
     }
 
+    func inspectHitRegion(_ region: ChronoHitRegion) {
+        stage.selectedHitRegionID = region.id
+        inspectorTab = .displayList
+        isInspectorPresented = true
+    }
+
     // MARK: Export
 
     func copyImage() {
@@ -118,9 +131,53 @@ final class ExplorerModel {
         }
     }
 
+    func exportMatrixImages() {
+        perform {
+            guard let archive = stage.archive else { return }
+            let matrix = try stage.matrixReport ?? ChronoMatrixRenderer.renderMatrix(session: archive.session, scale: 2)
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.prompt = "Export Here"
+            panel.message = "Choose a folder to write rendered matrix PNGs and audit.json."
+            guard panel.runModal() == .OK, let folder = panel.url else { return }
+
+            for (index, variant) in matrix.variants.enumerated() {
+                let slug = variant.title
+                    .lowercased()
+                    .replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+                let filename = String(format: "%02d-%@.png", index, slug.isEmpty ? "state-\(variant.stateIndex)" : slug)
+                try variant.bitmap.pngData.write(to: folder.appendingPathComponent(filename), options: .atomic)
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let auditData = try encoder.encode(archive.audit)
+            try auditData.write(to: folder.appendingPathComponent("audit.json"), options: .atomic)
+        }
+    }
+
+    func exportHTMLReport() {
+        perform {
+            guard let archive = stage.archive else { return }
+            let matrix = try stage.matrixReport ?? ChronoMatrixRenderer.renderMatrix(session: archive.session, scale: 2)
+            let html = ChronoHTMLReportGenerator.makeSelfContainedHTML(
+                session: archive.session,
+                matrix: matrix,
+                audit: archive.audit,
+                title: title
+            )
+            let slug = title
+                .replacingOccurrences(of: "[^a-zA-Z0-9._-]+", with: "-", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            try save(Data(html.utf8), named: "\(slug.isEmpty ? "archive" : slug)-qa-report.html", type: .html)
+        }
+    }
+
     func export(_ attachment: ChronoAttachmentInfo) {
         let fileExtension = switch attachment.kind {
-        case .metadataJSON: "json"
+        case .metadataJSON, .auxiliaryDataJSON: "json"
         case .auxiliaryDataPlist, .binaryPlist: "plist"
         case .image(let type, _, _): UTType(type)?.preferredFilenameExtension ?? "png"
         case .renderBoxDisplayList: "rbdl"
