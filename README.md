@@ -11,7 +11,7 @@ A native macOS application and command-line tool for discovering, inspecting, au
 - **Matrix Contact Sheet & Hit Map Overlay**: Batch-renders timeline entry × environment permutations (Light, Dark, Lock Screen Privacy, StandBy) and composite Dynamic Island pills side by side, and overlays interactive `DisplayList` hit regions with resolved deep-link / `AppIntent` targets.
 - **Automated HIG & 30 MB Jetsam QA Audit**: Audits archives against the 30 MB Widget Extension Jetsam budget, `.containerBackground` adoption, Live Activity Dynamic Island coverage, `.privacySensitive()` redaction, and HIG `28×28` pt interactive tap targets, with self-contained HTML QA report export.
 - **Deep Binary & AST Inspection**: Unpacks the `0xD1561A71` attachment table, inspects recursive `DisplayList` Protobuf node trees, resolves `NSKeyedArchiver` UID object graphs (`CHSWidget`, `CHSWidgetDescriptor`, `CHSSessionPlatterDescriptor`, relevance payloads), and exports raw attachments or rendered PNG snapshots.
-- **Sample Archives & Bundled Agent Skill**: Builds multi-entry Light/Dark timelines, a 7-surface Live Activity, and the animated `ChronoArchiveSamples` widgets on demand, and ships a bundled agent skill (`skills/chrono-explorer/SKILL.md`).
+- **Sample Archives & Bundled Agent Skill**: Builds multi-entry Light/Dark timelines, multi-surface `OpenSwiftUI` and animated `ChronoArchiveSamples` Live Activities, and animated widget timelines on demand, and ships a bundled agent skill (`skills/chrono-explorer/SKILL.md`).
 
 ## Project Structure
 
@@ -25,7 +25,7 @@ A native macOS application and command-line tool for discovering, inspecting, au
 
 ## Build & Usage
 
-When checked out alongside sibling `OpenSwiftUI`, `DarwinPrivateFrameworks`, and `ChronoArchiveKit` checkouts (or within `OpenSwiftUI-Mono`), `Package.swift` resolves local checkouts automatically; standalone clones fall back to remote `OpenSwiftUI-spm` (`0.28.0`+) and `ChronoArchiveKit` (`0.0.3`+).
+When checked out alongside sibling `OpenSwiftUI`, `DarwinPrivateFrameworks`, and `ChronoArchiveKit` checkouts (or within `OpenSwiftUI-Mono`), `Package.swift` resolves local checkouts automatically; standalone clones fall back to remote `OpenSwiftUI-spm` (`0.28.0`+) and `ChronoArchiveKit` (`0.0.4`+).
 
 ```sh
 # Run the CLI

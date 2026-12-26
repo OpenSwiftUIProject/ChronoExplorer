@@ -78,7 +78,7 @@ swift run chrono-explorer sample weather delivery -o /tmp/samples
 | :--- | :--- | :--- |
 | **`ChronoExplorerCore`** | `ChronoArchiveCore`, `sqlite3` (no `OpenSwiftUI` binary needed) | `ChronoDiscoveryService`, `ChronoDatabaseReader` (`chrono.sql`), `ChronoBinaryArchive`, Widget `bplist` + Live Activity `CompositeViewStates` JSON `ChronoAuxiliaryData`, `DisplayListProtobufInspector`, `ChronoHitMapExtractor`, and `ChronoArchiveAuditor`. |
 | **`ChronoOpenSwiftUIRenderer`** | `ChronoExplorerCore`, `OpenSwiftUI` | `ChronoArchiveSession` (live 60fps `NSHostingView` + ~3 ms/state `ImageRenderer` PNG rasterization), `ChronoMatrixRenderer` (batch Light/Dark/Privacy/StandBy & Dynamic Island contact sheets), and `ChronoHTMLReportGenerator`. |
-| **`ChronoSampleArchives`** | `ChronoArchiveCore`, `ChronoArchiveSamples`, `OpenSwiftUI` | Ready-to-build sample Widget timelines (`weather`, `activity`, `agenda`, plus `ChronoArchiveSamples`) and multi-surface Live Activity (`delivery`). |
+| **`ChronoSampleArchives`** | `ChronoArchiveCore`, `ChronoArchiveSamples`, `OpenSwiftUI` | Ready-to-build sample Widget timelines (`weather`, `activity`, `agenda`, plus `ChronoArchiveSamples`) and multi-surface Live Activities (`delivery`, `now-playing-live`, `push-ups-live`). |
 
 ### Minimal Swift Integration Snippet
 
