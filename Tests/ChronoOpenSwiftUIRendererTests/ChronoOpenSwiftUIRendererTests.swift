@@ -19,13 +19,17 @@ struct ChronoOpenSwiftUIRendererTests {
             if sample.isLiveActivity {
                 #expect(audit.warningOrErrorCount == 0)
                 #expect(session.binaryArchive.isLiveActivity)
-                #expect(session.stateCount == 7)
+                #expect(session.stateCount == (sample.id == "delivery" ? 7 : 6))
                 #expect(auxiliary.liveActivity?.hasDynamicIsland == true)
 
                 let regions = ChronoHitMapExtractor.extractRegions(in: session.binaryArchive, stateIndex: 0)
                 let interactive = regions.filter { $0.category == .interactive }
                 #expect(!interactive.isEmpty)
-                #expect(interactive.first?.actionTarget == "openswiftui-sample://delivery/ORD-2049/track")
+                if sample.id == "delivery" {
+                    #expect(interactive.first?.actionTarget == "openswiftui-sample://delivery/ORD-2049/track")
+                } else {
+                    #expect(interactive.first?.actionTarget?.hasPrefix("chronoarchive://") == true)
+                }
 
                 let matrix = try ChronoMatrixRenderer.renderMatrix(session: session, scale: 2)
                 #expect(matrix.variants.count >= 7)

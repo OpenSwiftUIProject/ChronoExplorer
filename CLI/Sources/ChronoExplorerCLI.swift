@@ -635,7 +635,7 @@ struct SampleCommand: AsyncParsableCommand {
             if list {
                 for sample in samples {
                     let kindSuffix = sample.isLiveActivity ? " · Live Activity" : ""
-                    print("\(sample.id.padding(toLength: 16, withPad: " ", startingAt: 0))\(sample.name) (\(sample.producer.rawValue)\(kindSuffix))")
+                    print("\(sample.id.padding(toLength: 18, withPad: " ", startingAt: 0))\(sample.name) (\(sample.producer.rawValue)\(kindSuffix))")
                 }
                 return
             }
