@@ -88,8 +88,16 @@ final class SourceLibrary {
             }
             return ["sql", "sqlite"].contains(url.pathExtension.lowercased()) ? [] : [ChronoDiscoveryService.makeItem(for: url)]
         }
-        openedItems.insert(contentsOf: items.filter { !openedItems.contains($0) }, at: 0)
-        return items.first
+        // A folder and a file inside it can be opened together, so skip repeats within `items` too.
+        var seen = Set(openedItems.map(Self.resolvedPath))
+        openedItems.insert(contentsOf: items.filter { seen.insert(Self.resolvedPath($0)).inserted }, at: 0)
+        guard let first = items.first.map(Self.resolvedPath) else { return nil }
+        return openedItems.first { Self.resolvedPath($0) == first }
+    }
+
+    /// Folder scans and direct opens can spell the same file differently, such as `/tmp` and `/private/tmp`.
+    private static func resolvedPath(_ item: ChronoDiscoveredItem) -> String {
+        item.fileURL.resolvingSymlinksInPath().path
     }
 
     private var allGroups: [ChronoSourceGroup] {

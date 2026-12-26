@@ -8,6 +8,11 @@ struct ChronoExplorerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = ExplorerModel()
 
+    init() {
+        // AppKit would otherwise treat path arguments as open events and skip creating the window.
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+    }
+
     var body: some Scene {
         Window("Chrono Explorer", id: "explorer") {
             ExplorerView(model: model)
