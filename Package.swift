@@ -38,7 +38,7 @@ if let localArchiveKitPath {
     packageDependencies.append(.package(path: localArchiveKitPath))
 } else {
     chronoArchiveKitPackageName = "ChronoArchiveKit"
-    packageDependencies.append(.package(url: "https://github.com/OpenSwiftUIProject/ChronoArchiveKit.git", from: "0.0.1"))
+    packageDependencies.append(.package(url: "https://github.com/OpenSwiftUIProject/ChronoArchiveKit.git", from: "0.0.2"))
 }
 
 let darwinPrivateFrameworkDependencies: [Target.Dependency]
@@ -80,6 +80,7 @@ let package = Package(
     products: [
         .library(name: "ChronoExplorerCore", targets: ["ChronoExplorerCore"]),
         .library(name: "ChronoOpenSwiftUIRenderer", targets: ["ChronoOpenSwiftUIRenderer"]),
+        .library(name: "ChronoSampleArchives", targets: ["ChronoSampleArchives"]),
         .executable(name: "ChronoExplorer", targets: ["ChronoExplorerApp"]),
         .executable(name: "chrono-explorer", targets: ["ChronoExplorerCLI"]),
     ],
@@ -99,9 +100,19 @@ let package = Package(
             name: "ChronoOpenSwiftUIRenderer",
             dependencies: [
                 "ChronoExplorerCore",
-                .product(name: "ChronoArchiveKit", package: chronoArchiveKitPackageName),
             ] + openSwiftUIProductDependencies + darwinPrivateFrameworkDependencies,
             path: "Sources/ChronoOpenSwiftUIRenderer",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ]
+        ),
+        .target(
+            name: "ChronoSampleArchives",
+            dependencies: [
+                .product(name: "ChronoArchiveCore", package: chronoArchiveKitPackageName),
+                .product(name: "ChronoArchiveSamples", package: chronoArchiveKitPackageName),
+            ] + openSwiftUIProductDependencies + darwinPrivateFrameworkDependencies,
+            path: "Sources/ChronoSampleArchives",
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ]
@@ -111,6 +122,7 @@ let package = Package(
             dependencies: [
                 "ChronoExplorerCore",
                 "ChronoOpenSwiftUIRenderer",
+                "ChronoSampleArchives",
             ] + darwinPrivateFrameworkDependencies,
             path: "App/Sources"
         ),
@@ -119,6 +131,7 @@ let package = Package(
             dependencies: [
                 "ChronoExplorerCore",
                 "ChronoOpenSwiftUIRenderer",
+                "ChronoSampleArchives",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ] + darwinPrivateFrameworkDependencies,
             path: "CLI/Sources"
@@ -133,6 +146,7 @@ let package = Package(
             dependencies: [
                 "ChronoExplorerCore",
                 "ChronoOpenSwiftUIRenderer",
+                "ChronoSampleArchives",
             ] + darwinPrivateFrameworkDependencies,
             path: "Tests/ChronoOpenSwiftUIRendererTests",
             swiftSettings: [
@@ -144,6 +158,7 @@ let package = Package(
             dependencies: [
                 "ChronoExplorerCore",
                 "ChronoOpenSwiftUIRenderer",
+                "ChronoSampleArchives",
             ] + darwinPrivateFrameworkDependencies,
             path: "Tests/ChronoExplorerCLITests"
         ),

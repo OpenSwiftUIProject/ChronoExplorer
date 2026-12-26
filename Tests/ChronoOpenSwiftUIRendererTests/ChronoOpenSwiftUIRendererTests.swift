@@ -1,54 +1,36 @@
 import ChronoExplorerCore
 import ChronoOpenSwiftUIRenderer
+import ChronoSampleArchives
 import CoreGraphics
 import Foundation
 import Testing
 
 @Suite("ChronoOpenSwiftUIRenderer Tests")
 struct ChronoOpenSwiftUIRendererTests {
-    @Test("Synthesizes, inspects, hosts, and rasterizes OpenSwiftUI sample widget archive")
+    @Test("Every sample archive decodes, hosts, and rasterizes in each state")
     @MainActor
-    func roundTripsSampleWidgetArchive() throws {
-        let archiveData = try ChronoSampleArchiveBuilder.makeSampleTimelineArchiveData()
-        let session = try ChronoArchiveSession(data: archiveData)
+    func playsBackSampleArchives() throws {
+        for sample in SampleArchive.all {
+            let session = try ChronoArchiveSession(data: sample.makeData())
+            let auxiliary = try #require(session.binaryArchive.auxiliaryData)
+            #expect(auxiliary.multiValuedAxes.map(\.key) == ["colorScheme"])
+            #expect(session.stateCount == auxiliary.entries.count * 2)
 
-        #expect(session.stateCount == 6)
-        #expect(session.binaryArchive.metadata.majorVersion == 13)
-        #expect(session.binaryArchive.auxiliaryData?.entries.count == 3)
-        #expect(session.binaryArchive.auxiliaryData?.multiValuedAxes.map(\.key) == ["colorScheme"])
+            for state in 0..<session.stateCount {
+                let diagnostics = session.diagnostics(forState: state)
+                #expect(diagnostics.decodeError == nil)
+                #expect(diagnostics.resolvedSize == sample.family.defaultPointSize)
+                #expect(session.binaryArchive.hasDrawablePrimitives(forState: state))
+                #expect(auxiliary.isDarkAppearance(stateIndex: state) == !state.isMultiple(of: 2))
 
-        for idx in 0..<session.stateCount {
-            let diag = session.diagnostics(forState: idx)
-            #expect(diag.decodeError == nil)
-            #expect(diag.resolvedSize == CGSize(width: 338, height: 158))
-            #expect(session.binaryArchive.auxiliaryData?.viewMetadata[idx].containsPrivacyRedactions == true)
-        }
+                let bitmap = try session.renderBitmap(configuration: .init(stateIndex: state), scale: 2)
+                #expect(bitmap.cgImage.width == Int(sample.family.defaultPointSize.width) * 2)
+                #expect(bitmap.pngData.starts(with: Data([0x89, 0x50, 0x4E, 0x47])))
+            }
 
-        let bitmap = try session.renderBitmap(
-            configuration: ChronoRenderConfiguration(stateIndex: 1, isDarkAppearance: true),
-            scale: 2.0
-        )
-        #expect(bitmap.cgImage.width == 676)
-        #expect(bitmap.cgImage.height == 316)
-        #expect(bitmap.pngData.starts(with: Data([0x89, 0x50, 0x4E, 0x47])))
-
-        let nsView = session.makeHostedNSView(configuration: ChronoRenderConfiguration(stateIndex: 0))
-        session.updateHostedNSView(nsView, configuration: ChronoRenderConfiguration(stateIndex: 1, isDarkAppearance: true))
-
-        let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ChronoShowcaseTests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tempRoot) }
-        let showcases = try ChronoSampleArchiveBuilder.writeShowcaseArchives(to: tempRoot)
-        #expect(showcases.count == 7)
-        for showcase in showcases {
-            let s = try ChronoArchiveSession(contentsOf: showcase.fileURL)
-            #expect(s.stateCount >= 2)
-            #expect(s.diagnostics(forState: 0).decodeError == nil)
-            #expect(s.binaryArchive.hasDrawablePrimitives(forState: 0))
-            let hosted = s.makeHostedNSView(configuration: ChronoRenderConfiguration(stateIndex: 0))
-            hosted.layoutSubtreeIfNeeded()
-            let img = try s.renderBitmap(configuration: ChronoRenderConfiguration(stateIndex: 0), scale: 2.0)
-            #expect(img.pngData.count > 4_000)
+            let view = session.makeHostedNSView(configuration: .init(stateIndex: 0))
+            session.updateHostedNSView(view, configuration: .init(stateIndex: 1, isDarkAppearance: true))
+            view.layoutSubtreeIfNeeded()
         }
     }
 

@@ -204,6 +204,18 @@ public struct ChronoAuxiliaryData: Sendable, Equatable {
         return bestIndex
     }
 
+    /// The archived `colorScheme` of a state, or `nil` when the archive does not record one.
+    public func isDarkAppearance(stateIndex: Int) -> Bool? {
+        guard stateCoordinates.indices.contains(stateIndex),
+              let axis = environmentAxes.first(where: { $0.key == "colorScheme" }),
+              let valueIndex = stateCoordinates[stateIndex].axisValueIndices["colorScheme"],
+              axis.values.indices.contains(valueIndex)
+        else {
+            return nil
+        }
+        return axis.values[valueIndex].stringValue?.lowercased() == "dark"
+    }
+
     public func isVibrantMode(stateIndex: Int) -> Bool {
         guard stateCoordinates.indices.contains(stateIndex) else { return false }
         return stateCoordinates[stateIndex].summaryLabel.contains("Vibrant")

@@ -1,6 +1,7 @@
 import ArgumentParser
 import ChronoExplorerCore
 import ChronoOpenSwiftUIRenderer
+import ChronoSampleArchives
 import CoreGraphics
 import Foundation
 
@@ -389,20 +390,25 @@ struct RenderCommand: AsyncParsableCommand {
         try await MainActor.run {
             let session = try ChronoArchiveSession(contentsOf: inputURL)
 
-            if renderAll {
-                try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
-                for idx in 0..<session.stateCount {
-                    let coord = session.binaryArchive.auxiliaryData?.stateCoordinates[safe: idx]
-                    let autoDark = forceDark || (coord?.summaryLabel.lowercased().contains("dark") == true)
-                    let config = ChronoRenderConfiguration(
-                        stateIndex: idx,
-                        isDarkAppearance: autoDark,
+            @MainActor func render(state: Int, to url: URL) throws -> ChronoRenderedBitmap {
+                let archivedDark = session.binaryArchive.auxiliaryData?.isDarkAppearance(stateIndex: state) ?? false
+                let bitmap = try session.renderBitmap(
+                    configuration: ChronoRenderConfiguration(
+                        stateIndex: state,
+                        isDarkAppearance: forceDark || archivedDark,
                         isPrivacyRedacted: forceRedacted,
                         hideRemovableBackground: forceHideBG
-                    )
-                    let bitmap = try session.renderBitmap(configuration: config, scale: CGFloat(renderScale))
-                    let fileURL = outURL.appendingPathComponent(String(format: "state-%02d.png", idx))
-                    try bitmap.pngData.write(to: fileURL, options: .atomic)
+                    ),
+                    scale: CGFloat(renderScale)
+                )
+                try bitmap.pngData.write(to: url, options: .atomic)
+                return bitmap
+            }
+
+            if renderAll {
+                try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
+                for state in 0..<session.stateCount {
+                    _ = try render(state: state, to: outURL.appendingPathComponent(String(format: "state-%02d.png", state)))
                 }
                 print("Rendered \(session.stateCount) states to \(outURL.path)")
                 return
@@ -411,21 +417,11 @@ struct RenderCommand: AsyncParsableCommand {
             guard (0..<session.stateCount).contains(requestedState) else {
                 throw ValidationError("State index \(requestedState) out of bounds (0..<\(session.stateCount)).")
             }
-
-            let coord = session.binaryArchive.auxiliaryData?.stateCoordinates[safe: requestedState]
-            let autoDark = forceDark || (coord?.summaryLabel.lowercased().contains("dark") == true)
-            let config = ChronoRenderConfiguration(
-                stateIndex: requestedState,
-                isDarkAppearance: autoDark,
-                isPrivacyRedacted: forceRedacted,
-                hideRemovableBackground: forceHideBG
-            )
-            let bitmap = try session.renderBitmap(configuration: config, scale: CGFloat(renderScale))
             try FileManager.default.createDirectory(
                 at: outURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try bitmap.pngData.write(to: outURL, options: .atomic)
+            let bitmap = try render(state: requestedState, to: outURL)
             print(String(
                 format: "Rendered state #%d (%d×%d px @ %.1fx) to %@",
                 requestedState,
@@ -443,28 +439,44 @@ struct RenderCommand: AsyncParsableCommand {
 struct SampleCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "sample",
-        abstract: "Generate a sample multi-entry .chrono-timeline file using OpenSwiftUI._ArchivedViewHost."
+        abstract: "Write sample .chrono-timeline archives to a directory."
     )
 
-    @Option(name: .shortAndLong, help: "Output file or directory path.")
-    var output: String
+    @Argument(help: "Samples to write (default: all). Use --list to see their names.")
+    var names: [String] = []
+
+    @Flag(name: .long, help: "List the available samples.")
+    var list: Bool = false
+
+    @Option(name: .shortAndLong, help: "Output directory.")
+    var output: String?
+
+    func validate() throws {
+        if !list && output == nil {
+            throw ValidationError("Pass an output directory with --output, or use --list.")
+        }
+    }
 
     func run() async throws {
-        let targetURL = URL(fileURLWithPath: (output as NSString).expandingTildeInPath)
-        let finalURL: URL = try await MainActor.run {
-            if targetURL.pathExtension == "chrono-timeline" {
-                try FileManager.default.createDirectory(
-                    at: targetURL.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                let data = try ChronoSampleArchiveBuilder.makeSampleTimelineArchiveData()
-                try data.write(to: targetURL, options: .atomic)
-                return targetURL
-            } else {
-                return try ChronoSampleArchiveBuilder.writeSampleTimelineArchive(to: targetURL)
+        try await MainActor.run {
+            let samples = SampleArchive.all
+            if list {
+                for sample in samples {
+                    print("\(sample.id.padding(toLength: 16, withPad: " ", startingAt: 0))\(sample.name) (\(sample.producer.rawValue))")
+                }
+                return
+            }
+            guard let output else { return }
+
+            let unknown = names.filter { name in !samples.contains { $0.id == name } }
+            guard unknown.isEmpty else {
+                throw ValidationError("Unknown sample: \(unknown.joined(separator: ", ")). Use --list to see the available names.")
+            }
+            let directory = URL(fileURLWithPath: (output as NSString).expandingTildeInPath)
+            for sample in samples where names.isEmpty || names.contains(sample.id) {
+                print(try sample.write(to: directory).path)
             }
         }
-        print("Generated sample OpenSwiftUI widget archive at: \(finalURL.path)")
     }
 }
 
