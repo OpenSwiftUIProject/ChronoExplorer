@@ -20,21 +20,30 @@ description: >-
 
 After building and launching a host app in an iOS Simulator (`xcrun simctl launch booted <bundle-id>`), `chronod` writes `.chrono-timeline` and `.activity-archive` files under the extension's `PluginKitPlugin/<UUID>/SystemData/com.apple.chrono/` container (`timelines/`, `activities/`, `placeholders/`, `controls/`). You do **not** need to automate SpringBoard UI gestures to add widgets to the Home Screen or trigger Dynamic Island screenshots.
 
-### A. Discover All Simulator Widgets & Live Activities
+### A. Choose a source
+
+Use `--source simulator` for a Simulator, `mac` for native Mac extensions, `iphone` for Continuity caches and `device` for previous physical imports. The default `all` scans local files. A cached iPhone placeholder does not establish that a timeline is present on the Mac. For explicit imports use `devices`, then select one accessible development app or App Group. See the [source guide](../../README.md#choose-a-source) for permissions and export folders.
+
+For a GUI privacy denial on **This Mac** or **iPhone Widgets via Mac**, use [Widget Access](../../README.md#widget-access-on-macos). Keep the two signed app bundles together. The optional standalone Reader handles protected files for the GUI. CLI access depends on the launching environment.
 
 ```bash
-swift run chrono-explorer discover
-swift run chrono-explorer discover --filter Calendar --json
+swift run chrono-explorer discover --source simulator --filter Calendar --json
+swift run chrono-explorer discover --source mac
+swift run chrono-explorer discover --source iphone
+swift run chrono-explorer devices
+swift run chrono-explorer devices --device "My iPhone"
+swift run chrono-explorer import-device --device "My iPhone" --app com.example.MyApp
+swift run chrono-explorer discover --source device --json
 ```
 
 ### B. One-Command Visual Matrix + HIG / Jetsam Audit (`audit`)
 
-Run `audit` against a specific archive path or auto-discover the richest matching Simulator archive via `--filter`:
+Run `audit` against a specific archive path or auto-discover the richest matching archive with `--source` and `--filter`.
 
 ```bash
 # Auto-discover by widget kind or Live Activity attributes, export all matrix PNGs + HTML + JSON:
 swift run chrono-explorer audit \
-  --filter Delivery \
+  --source simulator --filter Delivery \
   --matrix-dir /tmp/chrono-qa-matrix \
   --html /tmp/chrono-qa-report.html \
   --json

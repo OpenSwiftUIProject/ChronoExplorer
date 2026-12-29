@@ -81,6 +81,7 @@ let package = Package(
         .library(name: "ChronoExplorerCore", targets: ["ChronoExplorerCore"]),
         .library(name: "ChronoOpenSwiftUIRenderer", targets: ["ChronoOpenSwiftUIRenderer"]),
         .library(name: "ChronoSampleArchives", targets: ["ChronoSampleArchives"]),
+        .executable(name: "ChronoExplorerReader", targets: ["ChronoExplorerReader"]),
         .executable(name: "ChronoExplorer", targets: ["ChronoExplorerApp"]),
         .executable(name: "chrono-explorer", targets: ["ChronoExplorerCLI"]),
     ],
@@ -118,8 +119,22 @@ let package = Package(
             ]
         ),
         .executableTarget(
+            name: "ChronoExplorerReader",
+            dependencies: ["ChronoWidgetAccess"],
+            path: "Reader/Sources"
+        ),
+        .target(
+            name: "ChronoWidgetAccess",
+            dependencies: ["ChronoExplorerCore"]
+        ),
+        .testTarget(
+            name: "ChronoWidgetAccessTests",
+            dependencies: ["ChronoWidgetAccess", "ChronoExplorerCore"]
+        ),
+        .executableTarget(
             name: "ChronoExplorerApp",
             dependencies: [
+                "ChronoWidgetAccess",
                 "ChronoExplorerCore",
                 "ChronoOpenSwiftUIRenderer",
                 "ChronoSampleArchives",

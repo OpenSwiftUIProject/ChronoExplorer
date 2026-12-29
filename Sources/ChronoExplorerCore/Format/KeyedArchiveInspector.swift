@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - PlistValue
 
-public enum PlistValue: Sendable, Equatable {
+public enum PlistValue: Sendable, Equatable, Codable {
     case null
     case bool(Bool)
     case int(Int64)
@@ -14,7 +14,7 @@ public enum PlistValue: Sendable, Equatable {
     case array([PlistValue])
     case dictionary([Entry])
 
-    public struct Entry: Sendable, Equatable {
+    public struct Entry: Sendable, Equatable, Codable {
         public var key: String
         public var value: PlistValue
 

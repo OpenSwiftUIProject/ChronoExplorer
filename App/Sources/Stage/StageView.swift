@@ -51,6 +51,19 @@ struct StageView: View {
                 .padding(40)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(StageBackdrop(style: stage.options.backdrop))
+        case .loading:
+            ProgressView("Opening widget…")
+        case .accessRequired:
+            ContentUnavailableView {
+                Label("Widget Access Required", systemImage: "lock")
+            } description: {
+                Text("macOS lists this widget but won’t let ChronoExplorer read its archive. Give the Reader access to open it here, or open an exported copy.")
+            } actions: {
+                Button("Set Up Widget Access…") { model.showWidgetAccess() }
+                    .buttonStyle(.borderedProminent)
+                Button("Try Again") { model.retryCurrentFile() }
+                Button("Open Copy…") { model.presentOpenPanel() }
+            }
         case .failed(let message):
             ContentUnavailableView(
                 "This File Couldn’t Be Opened",

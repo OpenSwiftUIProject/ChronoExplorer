@@ -10,8 +10,8 @@ struct DatabaseInspector: View {
                 Section(database.databaseURL.lastPathComponent) {
                     LabeledContent("Extensions", value: "\(database.extensions.count)")
                     LabeledContent("Configured widgets", value: "\(database.configuredWidgets.count)")
-                    LabeledContent("Host configurations", value: "\(database.hostConfigCount)")
-                    LabeledContent("Push subscriptions", value: "\(database.pushSubscriptionCount)")
+                    LabeledContent("Host configurations (database)", value: "\(database.hostConfigCount)")
+                    LabeledContent("Push subscriptions (database)", value: "\(database.pushSubscriptionCount)")
                 }
                 Section("Descriptors (\(database.descriptors.count))") {
                     ForEach(database.descriptors) { descriptor in
@@ -38,7 +38,7 @@ struct DatabaseInspector: View {
             ContentUnavailableView(
                 "No Database",
                 systemImage: "cylinder.split.1x2",
-                description: Text("Select a Simulator widget, or open a chrono.sql file.")
+                description: Text("Select a source with a database, or open a chrono.sql file.")
             )
         }
     }

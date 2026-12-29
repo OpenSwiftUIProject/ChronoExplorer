@@ -28,6 +28,8 @@
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Copyright © 2026 OpenSwiftUI Project</string>
+    <key>NSAppDataUsageDescription</key>
+    <string>Discover and display widget and Live Activity archives stored on this Mac.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>CFBundleDocumentTypes</key>

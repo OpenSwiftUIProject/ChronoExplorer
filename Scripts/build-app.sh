@@ -12,23 +12,60 @@ export OPENATTRIBUTEGRAPH_USE_LOCAL_DEPS="${OPENATTRIBUTEGRAPH_USE_LOCAL_DEPS:-1
 export OPENSWIFTUI_OPENATTRIBUTESHIMS_ATTRIBUTEGRAPH="${OPENSWIFTUI_OPENATTRIBUTESHIMS_ATTRIBUTEGRAPH:-1}"
 export OPENSWIFTUI_SYMBOL_LOCATOR="${OPENSWIFTUI_SYMBOL_LOCATOR:-0}"
 
-swift build -c "$CONFIG" --product ChronoExplorer
-BIN_DIR="$(swift build -c "$CONFIG" --show-bin-path)"
+if [[ -z "${CHRONOARCHIVEKIT_OPENSWIFTUI_PATH:-}" && -f ../OpenSwiftUI/Package.swift && -f ../DarwinPrivateFrameworks/Package.swift ]]; then
+    export CHRONOARCHIVEKIT_OPENSWIFTUI_PATH="$(cd ../OpenSwiftUI && pwd)"
+fi
 
-APP_DIR="$ROOT_DIR/build/ChronoExplorer.app"
-CONTENTS_DIR="$APP_DIR/Contents"
-MACOS_DIR="$CONTENTS_DIR/MacOS"
-RESOURCES_DIR="$CONTENTS_DIR/Resources"
+BUILD=(swift build -c "$CONFIG")
+if [[ -n "${SWIFT_BUILD_SYSTEM:-}" ]]; then
+    BUILD+=(--build-system "$SWIFT_BUILD_SYSTEM")
+fi
+"${BUILD[@]}" --product ChronoExplorer
+"${BUILD[@]}" --product ChronoExplorerReader
+BIN_DIR="$("${BUILD[@]}" --show-bin-path)"
 
-rm -rf "$APP_DIR"
-mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$ROOT_DIR/build"
+STAGING="$(mktemp -d "$ROOT_DIR/build/.package.XXXXXX")"
+trap 'rm -rf "$STAGING"' EXIT
+APP_DIR="$STAGING/ChronoExplorer.app"
+CONTENTS="$APP_DIR/Contents"
+READER="$STAGING/ChronoExplorer Reader.app"
+mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources" "$READER/Contents/MacOS"
 
-cp "$ROOT_DIR/App/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
-cp "$BIN_DIR/ChronoExplorer" "$MACOS_DIR/ChronoExplorer"
+cp App/Resources/Info.plist "$CONTENTS/Info.plist"
+cp "$BIN_DIR/ChronoExplorer" "$CONTENTS/MacOS/"
+cp Reader/Resources/Info.plist "$READER/Contents/Info.plist"
+cp "$BIN_DIR/ChronoExplorerReader" "$READER/Contents/MacOS/"
+mkdir -p "$READER/Contents/Resources"
+swift Scripts/reader-icon.swift "$STAGING/Reader.iconset"
+iconutil --convert icns "$STAGING/Reader.iconset" --output "$READER/Contents/Resources/Reader.icns"
+find "$BIN_DIR" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$CONTENTS/Resources/" \;
 
-# Copy any SwiftPM resource bundles produced alongside the executable
-find "$BIN_DIR" -maxdepth 1 -name "*.bundle" -exec cp -R {} "$RESOURCES_DIR/" \;
+# A nested reader is attributed to the outer app by macOS. Sign a separate
+# sibling and bind it to this host, even when using ad hoc development builds.
+SIGNING_ID="${CODE_SIGN_IDENTITY:--}"
+codesign --force --sign "$SIGNING_ID" "$APP_DIR"
+HOST_REQUIREMENT="$(codesign -dr - "$APP_DIR" 2>&1 | sed -n 's/^.*designated => //p')"
+[[ -n "$HOST_REQUIREMENT" ]]
+plutil -insert ChronoExplorerHostRequirement -string "$HOST_REQUIREMENT" "$READER/Contents/Info.plist"
+codesign --force --options runtime --sign "$SIGNING_ID" "$READER"
+codesign --verify --deep --strict -R "=$HOST_REQUIREMENT" "$APP_DIR"
+codesign --verify --deep --strict "$READER"
 
-codesign --force --sign - "$APP_DIR" >/dev/null 2>&1 || true
-
-echo "Packaged macOS app at: $APP_DIR"
+# Publish complete bundles without truncating running executables.
+for BUNDLE in "$READER" "$APP_DIR"; do
+    DEST="$ROOT_DIR/build/${BUNDLE##*/}"
+    if [[ -d "$DEST" && ! -L "$DEST" ]]; then
+        swift -e '
+            import Darwin
+            if renamex_np(CommandLine.arguments[1], CommandLine.arguments[2], UInt32(RENAME_SWAP)) != 0 {
+                perror("Cannot replace app")
+                exit(1)
+            }
+        ' "$BUNDLE" "$DEST"
+    else
+        [[ ! -e "$DEST" && ! -L "$DEST" ]]
+        mv "$BUNDLE" "$DEST"
+    fi
+    echo "Packaged macOS app at $DEST"
+done

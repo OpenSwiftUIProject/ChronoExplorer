@@ -21,20 +21,22 @@ final class ExplorerModel {
     }
 
     let library = SourceLibrary()
+    @ObservationIgnored private let accessGuide = WidgetAccessGuide()
     var stage = StageModel()
 
     /// The highlighted sidebar row. Clearing it leaves the current file on the stage.
     var selection: ChronoDiscoveredItem? {
         didSet {
             guard let selection, selection != stage.item else { return }
-            stage.load(selection)
-            database = library.database(containing: selection) ?? database
+            stage.load(selection, useReader: library.useReader)
+            database = library.database(containing: selection)
         }
     }
 
     var database: ChronoDatabaseSummary?
     var inspectorTab: InspectorTab = .states
     var isInspectorPresented = true
+    var isImportPresented = false
     var errorMessage: String?
 
     var title: String {
@@ -72,9 +74,49 @@ final class ExplorerModel {
         await library.scan()
     }
 
+    func showWidgetAccess() {
+        accessGuide.show(file: stage.deniedFile) { [weak self] in
+            guard let self else { return }
+            // The user may have selected another row while Settings was open.
+            if let item = stage.item, stage.deniedFile != nil {
+                stage.load(item, useReader: true)
+            }
+            Task {
+                await self.library.enableReader()
+                if let item = self.stage.item {
+                    self.database = self.library.database(containing: item)
+                }
+            }
+        }
+    }
+
+    func retryCurrentFile() {
+        guard let item = stage.item else { return }
+        stage.load(item, useReader: library.useReader)
+    }
+
     // MARK: Files
 
     func open(_ urls: [URL]) {
+        var ordinary: [URL] = []
+        for url in urls {
+            if url.hasDirectoryPath, url.lastPathComponent == "remoteArchives" {
+                do {
+                    if let first = try library.openPhoneFolder(url) {
+                        selection = first
+                        continue
+                    }
+                } catch {
+                    errorMessage = error.localizedDescription
+                    continue
+                }
+            }
+            ordinary.append(url)
+        }
+        if let first = library.add(ordinary) {
+            selection = first
+        }
+        // A database explicitly opened alongside an archive takes precedence.
         for url in urls where ["sql", "sqlite"].contains(url.pathExtension.lowercased()) {
             do {
                 showDatabase(try ChronoDatabaseReader.readDatabase(at: url))
@@ -82,9 +124,19 @@ final class ExplorerModel {
                 errorMessage = "“\(url.lastPathComponent)” couldn’t be read. \(error.localizedDescription)"
             }
         }
-        if let first = library.add(urls) {
+    }
+
+    func showImport(_ group: ChronoSourceGroup) {
+        library.showImport(group)
+        if let first = group.widgetGroups.first?.items.first {
+            if first == stage.item {
+                stage.load(first)
+                database = nil
+            }
             selection = first
         }
+        inspectorTab = .states
+        isImportPresented = false
     }
 
     func presentOpenPanel() {

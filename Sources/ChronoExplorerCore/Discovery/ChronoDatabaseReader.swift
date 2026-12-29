@@ -3,19 +3,21 @@ import SQLite3
 
 // MARK: - ChronoDatabaseSummary
 
-public struct ChronoDatabaseSummary: Sendable, Equatable {
-    public struct ExtensionRecord: Sendable, Equatable, Identifiable {
+public struct ChronoDatabaseSummary: Sendable, Equatable, Codable {
+    public struct ExtensionRecord: Sendable, Equatable, Codable, Identifiable {
         public var id: String { rawIdentifier }
         public var rawIdentifier: String
         public var cleanBundleIdentifier: String
+        public var deviceIdentifier: String?
         public var version: String
         public var ingestedByVersion: String?
     }
 
-    public struct DescriptorRecord: Sendable, Equatable, Identifiable {
+    public struct DescriptorRecord: Sendable, Equatable, Codable, Identifiable {
         public var id: String { "\(cleanBundleIdentifier)#\(descriptorType)#\(kind ?? "unknown")#\(index)" }
         public var index: Int
         public var cleanBundleIdentifier: String
+        public var deviceIdentifier: String?
         public var descriptorType: Int
         public var kind: String?
         public var displayName: String?
@@ -33,9 +35,10 @@ public struct ChronoDatabaseSummary: Sendable, Equatable {
         }
     }
 
-    public struct ConfiguredWidgetRecord: Sendable, Equatable, Identifiable {
+    public struct ConfiguredWidgetRecord: Sendable, Equatable, Codable, Identifiable {
         public var id: String { widgetIdentifier }
         public var cleanBundleIdentifier: String
+        public var deviceIdentifier: String?
         public var widgetIdentifier: String
         public var dateAdded: Date
     }
@@ -46,23 +49,44 @@ public struct ChronoDatabaseSummary: Sendable, Equatable {
     public var configuredWidgets: [ConfiguredWidgetRecord]
     public var hostConfigCount: Int
     public var pushSubscriptionCount: Int
+
+    // A single Mac database contains both local extensions and multiple remote
+    // devices. Host configs and subscriptions are database-wide counts.
+    func scoped(to deviceIdentifier: String?) -> Self {
+        var result = self
+        result.extensions = extensions.filter { $0.deviceIdentifier == deviceIdentifier }
+        result.descriptors = descriptors.filter { $0.deviceIdentifier == deviceIdentifier }
+        result.configuredWidgets = configuredWidgets.filter { $0.deviceIdentifier == deviceIdentifier }
+        return result
+    }
 }
 
 // MARK: - ChronoDatabaseReader
 
 public enum ChronoDatabaseReader {
+    // The binary prefix can itself end with a colon. Split from the right.
+    // Local: <prefix>::<extension>. Remote: <prefix>::<device>::<extension>.
     public static func cleanIdentifier(_ raw: String) -> String {
-        if let range = raw.range(of: "::") {
-            return String(raw[range.upperBound...])
-        }
-        return raw.trimmingCharacters(in: .controlCharacters)
+        let start = raw.range(of: "::", options: .backwards)?.upperBound ?? raw.startIndex
+        return String(raw[start...]).trimmingCharacters(in: .controlCharacters)
+    }
+
+    private static func deviceIdentifier(_ raw: String) -> String? {
+        guard let last = raw.range(of: "::", options: .backwards) else { return nil }
+        let prefix = raw[..<last.lowerBound]
+        guard let separator = prefix.range(of: "::", options: .backwards) else { return nil }
+        let device = String(prefix[separator.upperBound...])
+        return device.isEmpty ? nil : device
     }
 
     public static func readDatabase(at url: URL) throws -> ChronoDatabaseSummary {
+        try readDatabase(at: url, followLinks: true)
+    }
+
+    static func readDatabase(at url: URL, followLinks: Bool) throws -> ChronoDatabaseSummary {
         var db: OpaquePointer?
-        let uri = "file:\(url.path)?mode=ro"
-        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX
-        guard sqlite3_open_v2(uri, &db, flags, nil) == SQLITE_OK, let db else {
+        let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | (followLinks ? 0 : SQLITE_OPEN_NOFOLLOW)
+        guard sqlite3_open_v2(url.path, &db, flags, nil) == SQLITE_OK, let db else {
             let message = db.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "Unable to open SQLite database"
             if let db { sqlite3_close(db) }
             throw NSError(domain: "ChronoDatabaseReader", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
@@ -79,6 +103,7 @@ public enum ChronoDatabaseReader {
                 extensions.append(.init(
                     rawIdentifier: rawID,
                     cleanBundleIdentifier: cleanIdentifier(rawID),
+                    deviceIdentifier: deviceIdentifier(rawID),
                     version: ver,
                     ingestedByVersion: ingested
                 ))
@@ -117,6 +142,7 @@ public enum ChronoDatabaseReader {
                         descriptors.append(.init(
                             index: rowIndex,
                             cleanBundleIdentifier: cleanID,
+                            deviceIdentifier: deviceIdentifier(rawID),
                             descriptorType: dtype,
                             kind: resolvedKind,
                             displayName: item["displayName"]?.stringValue,
@@ -139,6 +165,7 @@ public enum ChronoDatabaseReader {
                 let ts = sqlite3_column_double(stmt, 2)
                 configured.append(.init(
                     cleanBundleIdentifier: cleanIdentifier(rawID),
+                    deviceIdentifier: deviceIdentifier(rawID),
                     widgetIdentifier: wid,
                     dateAdded: Date(timeIntervalSince1970: ts)
                 ))

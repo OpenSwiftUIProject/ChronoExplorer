@@ -4,8 +4,8 @@ import ImageIO
 
 // MARK: - ChronoDiscoveredItem
 
-public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable {
-    public enum ArtifactKind: String, Sendable, Equatable, Hashable, CaseIterable {
+public struct ChronoDiscoveredItem: Sendable, Equatable, Codable, Identifiable, Hashable {
+    public enum ArtifactKind: String, Sendable, Equatable, Codable, Hashable, CaseIterable {
         case timeline = "Timeline"
         case liveActivity = "Live Activity"
         case placeholder = "Placeholder"
@@ -78,15 +78,31 @@ public struct ChronoDiscoveredItem: Sendable, Equatable, Identifiable, Hashable 
 
 // MARK: - ChronoSourceGroup
 
-public struct ChronoSourceGroup: Sendable, Equatable, Identifiable {
-    public enum SourceType: Sendable, Equatable {
+public enum ChronoDiscoveryScope: String, CaseIterable, Sendable {
+    case all, mac, iphone, device, simulator
+}
+
+public struct ChronoSourceGroup: Sendable, Equatable, Codable, Identifiable {
+    public enum SourceType: Sendable, Equatable, Codable {
         case samples
         case simulator(udid: String, runtime: String, isBooted: Bool)
         case macOSLocal
+        case continuity(deviceIdentifier: String)
+        case iPhoneImport(deviceIdentifier: String, container: String)
         case customSelection
+
+        public var scope: ChronoDiscoveryScope? {
+            switch self {
+            case .macOSLocal: .mac
+            case .continuity: .iphone
+            case .iPhoneImport: .device
+            case .simulator: .simulator
+            case .samples, .customSelection: nil
+            }
+        }
     }
 
-    public struct WidgetGroup: Sendable, Equatable, Identifiable {
+    public struct WidgetGroup: Sendable, Equatable, Codable, Identifiable {
         public var id: String
         public var widgetKind: String
         public var displayName: String?
@@ -154,8 +170,17 @@ public enum ChronoSnapshotBitmapLoader {
     }
 
     public static func loadSnapshot(at url: URL) -> SnapshotInfo? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return snapshot(from: src, at: url)
+    }
+
+    package static func loadSnapshot(data: Data, at url: URL) -> SnapshotInfo? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return snapshot(from: src, at: url)
+    }
+
+    private static func snapshot(from src: CGImageSource, at url: URL) -> SnapshotInfo? {
+        guard let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
             return nil
         }
         let utType = CGImageSourceGetType(src) as String?
@@ -175,12 +200,19 @@ public enum ChronoDiscoveryService {
     public static func discoverAll(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [ChronoSourceGroup] {
-        var groups: [ChronoSourceGroup] = []
-        groups.append(contentsOf: discoverSimulators(homeDirectory: homeDirectory))
-        if let macGroup = discoverMacOSLocal(homeDirectory: homeDirectory), macGroup.totalItemCount > 0 {
-            groups.append(macGroup)
+        discover(.all, homeDirectory: homeDirectory)
+    }
+
+    /// Only reads files already on this Mac. Contacting a phone requires an explicit import.
+    public static func discover(
+        _ scope: ChronoDiscoveryScope,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [ChronoSourceGroup] {
+        var result = discoverHostSources(scope, homeDirectory: homeDirectory).groups
+        if scope == .all || scope == .simulator {
+            result += discoverSimulators(homeDirectory: homeDirectory)
         }
-        return groups
+        return result
     }
 
     public static func discoverSimulators(
@@ -216,139 +248,26 @@ public enum ChronoDiscoveryService {
             let sqlURL = dataDir.appendingPathComponent("Library/chronod/chrono.sql")
             let dbSummary = fm.fileExists(atPath: sqlURL.path) ? (try? ChronoDatabaseReader.readDatabase(at: sqlURL)) : nil
 
-            let allDescriptors = dbSummary?.descriptors ?? []
-            var descriptorByKind: [String: ChronoDatabaseSummary.DescriptorRecord] = [:]
-            var activityDescriptorsByExtension: [String: [ChronoDatabaseSummary.DescriptorRecord]] = [:]
-            if let dbSummary {
-                for desc in dbSummary.descriptors {
-                    if let kind = desc.kind, descriptorByKind[kind] == nil {
-                        descriptorByKind[kind] = desc
-                    }
-                    if desc.descriptorType == 1 {
-                        activityDescriptorsByExtension[desc.cleanBundleIdentifier, default: []].append(desc)
-                    }
-                }
+            var index = ChronoArchiveIndex(database: dbSummary)
+            index.addSnapshotCache(dataDir.appendingPathComponent("Library/Caches/com.apple.chrono/snapshot-cache"))
+            let pluginsRoot = dataDir.appendingPathComponent("Containers/Data/PluginKitPlugin")
+            for container in directories(in: pluginsRoot) {
+                let root = container.appendingPathComponent("SystemData/com.apple.chrono")
+                guard fm.fileExists(atPath: root.path) else { continue }
+                index.addContainer(root, bundle: readContainerBundleID(at: container))
             }
-
-            // Collect cached .snapshot ATX bitmaps indexed by widgetKind
-            var snapshotsByKind: [String: [URL]] = [:]
-            let snapshotCacheRoot = dataDir.appendingPathComponent("Library/Caches/com.apple.chrono/snapshot-cache", isDirectory: true)
-            if let extDirs = try? fm.contentsOfDirectory(at: snapshotCacheRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                for extDir in extDirs {
-                    guard let kindDirs = try? fm.contentsOfDirectory(at: extDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
-                    for kindDir in kindDirs {
-                        let kind = kindDir.lastPathComponent
-                        if let files = try? fm.contentsOfDirectory(at: kindDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                            let snaps = files.filter { $0.pathExtension == "snapshot" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-                            if !snaps.isEmpty {
-                                snapshotsByKind[kind, default: []].append(contentsOf: snaps)
-                            }
-                        }
-                    }
-                }
+            let replicator = dataDir.appendingPathComponent("Library/chronod/replicator")
+            for item in scanArbitraryDirectory(replicator) where item.artifactKind == .liveActivity {
+                index.add(item)
             }
-
-            // Scan PluginKitPlugin containers for SystemData/com.apple.chrono
-            var itemsByKind: [String: [ChronoDiscoveredItem]] = [:]
-            let pluginsRoot = dataDir.appendingPathComponent("Containers/Data/PluginKitPlugin", isDirectory: true)
-            if let pluginContainers = try? fm.contentsOfDirectory(at: pluginsRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-                for container in pluginContainers {
-                    let chronoRoot = container.appendingPathComponent("SystemData/com.apple.chrono", isDirectory: true)
-                    guard fm.fileExists(atPath: chronoRoot.path) else { continue }
-
-                    let extBundleID = readContainerBundleID(at: container)
-                    scanChronoSystemDataDirectory(
-                        chronoRoot,
-                        extensionBundleID: extBundleID,
-                        allDescriptors: allDescriptors,
-                        descriptorByKind: descriptorByKind,
-                        activityDescriptorsByExtension: activityDescriptorsByExtension,
-                        snapshotsByKind: snapshotsByKind,
-                        into: &itemsByKind
-                    )
-                }
-            }
-
-            // Scan chronod replicator / cache directories for remote or cached .activity-archive files
-            let replicatorRoot = dataDir.appendingPathComponent("Library/chronod/replicator", isDirectory: true)
-            if fm.fileExists(atPath: replicatorRoot.path) {
-                for item in scanArbitraryDirectory(replicatorRoot, maxDepth: 5) where item.artifactKind == .liveActivity {
-                    itemsByKind[item.widgetKind, default: []].append(item)
-                }
-            }
-
-            // Include any standalone snapshot bitmaps whose kind had no archive file
-            for (kind, snapURLs) in snapshotsByKind where itemsByKind[kind] == nil {
-                let desc = descriptorByKind[kind]
-                for snapURL in snapURLs {
-                    let attrs = try? fm.attributesOfItem(atPath: snapURL.path)
-                    itemsByKind[kind, default: []].append(ChronoDiscoveredItem(
-                        fileURL: snapURL,
-                        artifactKind: .snapshotBitmap,
-                        widgetKind: kind,
-                        extensionBundleIdentifier: desc?.cleanBundleIdentifier,
-                        displayName: desc?.displayName,
-                        metrics: ChronoFilenameMetrics.parse(filename: snapURL.lastPathComponent),
-                        fileSize: (attrs?[.size] as? Int64) ?? 0,
-                        modificationDate: attrs?[.modificationDate] as? Date,
-                        pairedSnapshotURLs: [snapURL]
-                    ))
-                }
-            }
-
-            guard !itemsByKind.isEmpty || (dbSummary?.descriptors.isEmpty == false) else {
-                continue
-            }
-
-            let widgetGroups: [ChronoSourceGroup.WidgetGroup] = itemsByKind.keys.compactMap { kind in
-                guard let items = itemsByKind[kind], !items.isEmpty else { return nil }
-                let desc = descriptorByKind[kind]
-                let extID = items.compactMap(\.extensionBundleIdentifier).first ?? desc?.cleanBundleIdentifier
-                let sortedItems = items.sorted { lhs, rhs in
-                    if lhs.artifactKind.sortRank != rhs.artifactKind.sortRank {
-                        return lhs.artifactKind.sortRank < rhs.artifactKind.sortRank
-                    }
-                    if lhs.fileSize != rhs.fileSize {
-                        return lhs.fileSize > rhs.fileSize
-                    }
-                    return lhs.fileURL.lastPathComponent < rhs.fileURL.lastPathComponent
-                }
-                let resolvedTitle = desc?.displayName
-                    ?? items.compactMap(\.displayName).first
-                    ?? Self.friendlyWidgetName(for: kind)
-                return ChronoSourceGroup.WidgetGroup(
-                    id: "\(udid)::\(kind)",
-                    widgetKind: kind,
-                    displayName: resolvedTitle == kind ? nil : resolvedTitle,
-                    widgetDescription: desc?.widgetDescription,
-                    extensionBundleIdentifier: extID,
-                    items: sortedItems
-                )
-            }.sorted { lhs, rhs in
-                let lhsHasTimeline = lhs.items.contains { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity }
-                let rhsHasTimeline = rhs.items.contains { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity }
-                if lhsHasTimeline != rhsHasTimeline {
-                    return lhsHasTimeline && !rhsHasTimeline
-                }
-                let lhsMax = lhs.items.map(\.fileSize).max() ?? 0
-                let rhsMax = rhs.items.map(\.fileSize).max() ?? 0
-                if lhsHasTimeline && lhsMax != rhsMax {
-                    return lhsMax > rhsMax
-                }
-                return (lhs.displayName ?? lhs.widgetKind) < (rhs.displayName ?? rhs.widgetKind)
-            }
-
-            guard !widgetGroups.isEmpty else { continue }
-
-            results.append(ChronoSourceGroup(
+            if let group = index.group(
                 id: udid,
                 name: deviceName,
                 subtitle: isBooted ? "\(runtimeLabel) · Booted" : runtimeLabel,
-                sourceType: .simulator(udid: udid, runtime: runtimeLabel, isBooted: isBooted),
-                databaseURL: fm.fileExists(atPath: sqlURL.path) ? sqlURL : nil,
-                databaseSummary: dbSummary,
-                widgetGroups: widgetGroups
-            ))
+                type: .simulator(udid: udid, runtime: runtimeLabel, isBooted: isBooted)
+            ) {
+                results.append(group)
+            }
         }
 
         return results.sorted { lhs, rhs in
@@ -433,45 +352,113 @@ public enum ChronoDiscoveryService {
         )
         return spaced.isEmpty ? nil : spaced
     }
+
     public static func discoverMacOSLocal(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> ChronoSourceGroup? {
-        let roots = [
-            homeDirectory.appendingPathComponent("Library/Caches/com.apple.chrono", isDirectory: true),
-            homeDirectory.appendingPathComponent("Library/Group Containers/group.com.apple.chronod", isDirectory: true),
-        ]
-        var items: [ChronoDiscoveredItem] = []
-        for root in roots where FileManager.default.fileExists(atPath: root.path) {
-            items.append(contentsOf: scanArbitraryDirectory(root, maxDepth: 5))
-        }
-        guard !items.isEmpty else { return nil }
+        discoverHostSources(.mac, homeDirectory: homeDirectory).groups.first
+    }
 
-        let grouped = Dictionary(grouping: items, by: \.widgetKind)
-        let widgetGroups = grouped.keys.sorted().map { kind in
-            ChronoSourceGroup.WidgetGroup(
-                id: "macos::\(kind)",
-                widgetKind: kind,
-                displayName: nil,
-                widgetDescription: nil,
-                extensionBundleIdentifier: grouped[kind]?.compactMap(\.extensionBundleIdentifier).first,
-                items: grouped[kind] ?? []
-            )
+    package struct HostScan: Codable, Sendable {
+        package var groups: [ChronoSourceGroup]
+        package var continuityError: String?
+        package var accessDenied: Bool
+
+        package init(groups: [ChronoSourceGroup], continuityError: String? = nil, accessDenied: Bool = false) {
+            self.groups = groups
+            self.continuityError = continuityError
+            self.accessDenied = accessDenied
         }
-        return ChronoSourceGroup(
-            id: "macos-local",
-            name: "This Mac",
-            subtitle: "Local Chrono Cache",
-            sourceType: .macOSLocal,
-            databaseURL: nil,
-            databaseSummary: nil,
-            widgetGroups: widgetGroups
-        )
+    }
+
+    /// Read host archives before starting a potentially slow Simulator scan.
+    package static func discoverHostSources(
+        _ scope: ChronoDiscoveryScope = .all,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> HostScan {
+        var result: [ChronoSourceGroup] = []
+        if scope == .all || scope == .device {
+            result += ChronoDeviceImporter.importedGroups(homeDirectory: homeDirectory)
+        }
+        guard scope != .simulator, scope != .device else { return HostScan(groups: result) }
+        let library = homeDirectory.appendingPathComponent("Library")
+        let daemon = ChronoContinuityArchives.daemon(in: homeDirectory)
+        let shared = daemon.deletingLastPathComponent()
+        // Canonicalize only the trusted home (e.g. /var → /private/var). Never
+        // follow a substituted database or directory inside the widget store.
+        let databaseURL = ChronoContinuityArchives.daemon(in: canonicalHome(homeDirectory))
+            .appendingPathComponent("chrono.sql")
+        let database: ChronoDatabaseSummary?
+        let accessDenied: Bool
+        // SQLite reports CANTOPEN for both a missing DB and denied access.
+        let fd = open(databaseURL.path, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+        if fd >= 0 {
+            var info = stat()
+            let regular = fstat(fd, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG && info.st_nlink == 1
+            close(fd)
+            database = regular ? try? ChronoDatabaseReader.readDatabase(at: databaseURL, followLinks: false) : nil
+            accessDenied = false
+        } else {
+            accessDenied = errno == EPERM || errno == EACCES
+            database = nil
+        }
+
+        if scope != .iphone {
+            var index = ChronoArchiveIndex(database: database?.scoped(to: nil))
+            for container in directories(in: library.appendingPathComponent("Containers")) {
+                let root = container.appendingPathComponent("Data/SystemData/com.apple.chrono")
+                guard FileManager.default.fileExists(atPath: root.path) else { continue }
+                index.addContainer(root, bundle: container.lastPathComponent)
+            }
+            let cache = library.appendingPathComponent("Caches/com.apple.chrono")
+            index.addSnapshotCache(cache.appendingPathComponent("snapshot-cache"))
+            // Preserve loose cache files, without picking up other devices or paired bitmaps.
+            for root in [cache, shared] {
+                for item in scanArbitraryDirectory(root, excluding: ["remoteArchives", "snapshot-cache"]) {
+                    index.add(item)
+                }
+            }
+            if let local = index.group(id: "macos-local", name: "This Mac", subtitle: "macOS", type: .macOSLocal) {
+                result.append(local)
+            }
+        }
+
+        if scope != .mac {
+            do {
+                result += try ChronoContinuityArchives.read(
+                    at: daemon.appendingPathComponent("remoteArchives"), database: database
+                )
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                // Continuity hasn't cached any widgets on this Mac yet.
+            } catch {
+                return HostScan(
+                    groups: result, continuityError: error.localizedDescription,
+                    accessDenied: accessDenied || isPermissionError(error)
+                )
+            }
+        }
+        return HostScan(groups: result, accessDenied: accessDenied)
+    }
+
+    // Foundation may normalize /private/var back to /var. Use the kernel's
+    // canonical root so O_NOFOLLOW_ANY can reject every link below it.
+    package static func canonicalHome(_ home: URL) -> URL {
+        guard let path = realpath(home.path, nil) else { return home }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+    }
+
+    package static func isPermissionError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoPermissionError { return true }
+        if nsError.domain == NSPOSIXErrorDomain { return nsError.code == EPERM || nsError.code == EACCES }
+        return (nsError.userInfo[NSUnderlyingErrorKey] as? Error).map(isPermissionError) ?? false
     }
 
     public static func makeItem(for url: URL) -> ChronoDiscoveredItem {
         let fm = FileManager.default
         let attrs = try? fm.attributesOfItem(atPath: url.path)
-        let ext = url.pathExtension
+        let ext = url.pathExtension.lowercased()
         let kind: ChronoDiscoveredItem.ArtifactKind = switch ext {
         case "chrono-timeline":
             if url.path.contains("/placeholders/") { .placeholder }
@@ -503,28 +490,35 @@ public enum ChronoDiscoveryService {
     }
 
     public static func scanArbitraryDirectory(_ directory: URL, maxDepth: Int = 5) -> [ChronoDiscoveredItem] {
+        scanArbitraryDirectory(directory, maxDepth: maxDepth, excluding: [])
+    }
+
+    package static let supportedExtensions: Set<String> = [
+        "chrono-timeline", "activity-archive", "chrono-controls", "chrono-relevance", "snapshot", "caar",
+    ]
+
+    private static func scanArbitraryDirectory(
+        _ directory: URL, maxDepth: Int = 5, excluding: Set<String>
+    ) -> [ChronoDiscoveredItem] {
         let fm = FileManager.default
-        let supportedExts: Set<String> = [
-            "chrono-timeline", "activity-archive", "chrono-controls", "chrono-relevance", "snapshot", "caar",
-        ]
         var found: [ChronoDiscoveredItem] = []
-        let baseComponents = directory.standardizedFileURL.pathComponents.count
 
         guard let enumerator = fm.enumerator(
             at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
+            includingPropertiesForKeys: [.isRegularFileKey],
             options: [.skipsHiddenFiles]
         ) else {
             return []
         }
 
         for case let fileURL as URL in enumerator {
-            let depth = fileURL.standardizedFileURL.pathComponents.count - baseComponents
-            if depth > maxDepth {
+            // URL aliases such as /var vs /private/var have different component counts.
+            if enumerator.level > maxDepth || excluding.contains(fileURL.lastPathComponent) {
                 enumerator.skipDescendants()
                 continue
             }
-            if supportedExts.contains(fileURL.pathExtension) {
+            if supportedExtensions.contains(fileURL.pathExtension.lowercased()),
+               (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
                 found.append(makeItem(for: fileURL))
             }
         }
@@ -533,129 +527,19 @@ public enum ChronoDiscoveryService {
 
     // MARK: - Helpers
 
-    private static func scanChronoSystemDataDirectory(
-        _ chronoRoot: URL,
-        extensionBundleID: String?,
-        allDescriptors: [ChronoDatabaseSummary.DescriptorRecord],
-        descriptorByKind: [String: ChronoDatabaseSummary.DescriptorRecord],
-        activityDescriptorsByExtension: [String: [ChronoDatabaseSummary.DescriptorRecord]],
-        snapshotsByKind: [String: [URL]],
-        into itemsByKind: inout [String: [ChronoDiscoveredItem]]
-    ) {
-        let fm = FileManager.default
-        let subdirs: [(String, ChronoDiscoveredItem.ArtifactKind)] = [
-            ("timelines", .timeline),
-            ("activities", .liveActivity),
-            ("placeholders", .placeholder),
-            ("snapshots", .snapshotArchive),
-            ("controls", .controls),
-        ]
+    static func directories(in root: URL) -> [URL] {
+        children(of: root, matching: .isDirectoryKey)
+    }
 
-        func isChronoArchiveExtension(_ ext: String) -> Bool {
-            ext.hasPrefix("chrono-") || ext == "activity-archive"
-        }
+    static func files(in root: URL) -> [URL] {
+        children(of: root, matching: .isRegularFileKey)
+    }
 
-        for (folder, artifactKind) in subdirs {
-            let folderURL = chronoRoot.appendingPathComponent(folder, isDirectory: true)
-            guard let kindDirs = try? fm.contentsOfDirectory(at: folderURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
-                continue
-            }
-            for kindDir in kindDirs {
-                var isDir: ObjCBool = false
-                if fm.fileExists(atPath: kindDir.path, isDirectory: &isDir), isDir.boolValue {
-                    let rawFolderKind = kindDir.lastPathComponent
-                    // chronod front-truncates >50-char widgetKind folder names on disk; match full kind by suffix when needed
-                    let matchedDesc = descriptorByKind[rawFolderKind] ?? (
-                        rawFolderKind.count >= 45
-                            ? allDescriptors.first(where: { $0.kind?.hasSuffix(rawFolderKind) == true })
-                            : nil
-                    )
-                    let widgetKind = matchedDesc?.kind ?? rawFolderKind
-                    let desc = matchedDesc
-                    let pairedSnaps = snapshotsByKind[widgetKind] ?? snapshotsByKind[rawFolderKind] ?? []
-                    let candidateFiles: [URL]
-                    if artifactKind == .liveActivity {
-                        // ChronoKit.ActivityCacheURLProvider nests under activities/<targetID>/<variantID>.activity-archive
-                        candidateFiles = scanArbitraryDirectory(kindDir, maxDepth: 3).map(\.fileURL)
-                    } else {
-                        candidateFiles = (try? fm.contentsOfDirectory(at: kindDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-                    }
-                    for file in candidateFiles where isChronoArchiveExtension(file.pathExtension) {
-                        let attrs = try? fm.attributesOfItem(atPath: file.path)
-                        let metrics = ChronoFilenameMetrics.parse(filename: file.lastPathComponent)
-                        let matchingSnaps = pairedSnaps.filter { snap in
-                            guard let fam = metrics.family else { return true }
-                            return snap.lastPathComponent.hasPrefix(fam)
-                        }
-                        itemsByKind[widgetKind, default: []].append(ChronoDiscoveredItem(
-                            fileURL: file,
-                            artifactKind: artifactKind,
-                            widgetKind: widgetKind,
-                            extensionBundleIdentifier: extensionBundleID ?? desc?.cleanBundleIdentifier,
-                            displayName: desc?.displayName,
-                            metrics: metrics,
-                            fileSize: (attrs?[.size] as? Int64) ?? 0,
-                            modificationDate: attrs?[.modificationDate] as? Date,
-                            pairedSnapshotURLs: matchingSnaps
-                        ))
-                    }
-                } else if isChronoArchiveExtension(kindDir.pathExtension) {
-                    let rawStem = kindDir.deletingPathExtension().lastPathComponent
-                    let metrics = ChronoFilenameMetrics.parse(filename: kindDir.lastPathComponent)
-                    let activityDesc = (artifactKind == .liveActivity)
-                        ? extensionBundleID.flatMap { activityDescriptorsByExtension[$0]?.first }
-                        : nil
-                    let widgetKind: String = {
-                        if let actKind = activityDesc?.kind, !actKind.isEmpty {
-                            return actKind
-                        }
-                        if artifactKind == .liveActivity, rawStem.contains("-w:") {
-                            if let ext = extensionBundleID,
-                               let shortExt = ext.split(separator: ".").dropLast().last ?? ext.split(separator: ".").last {
-                                return String(shortExt)
-                            }
-                            return "LiveActivity"
-                        }
-                        return rawStem
-                    }()
-                    let resolvedDisplayName = descriptorByKind[widgetKind]?.displayName
-                        ?? activityDesc?.displayName
-                        ?? humanizeActivityAttributesName(widgetKind)
-                    let attrs = try? fm.attributesOfItem(atPath: kindDir.path)
-                    itemsByKind[widgetKind, default: []].append(ChronoDiscoveredItem(
-                        fileURL: kindDir,
-                        artifactKind: artifactKind,
-                        widgetKind: widgetKind,
-                        extensionBundleIdentifier: extensionBundleID,
-                        displayName: resolvedDisplayName,
-                        metrics: metrics,
-                        fileSize: (attrs?[.size] as? Int64) ?? 0,
-                        modificationDate: attrs?[.modificationDate] as? Date,
-                        pairedSnapshotURLs: []
-                    ))
-                }
-            }
-        }
-
-        let relevanceFolder = chronoRoot.appendingPathComponent("relevance", isDirectory: true)
-        if let relFiles = try? fm.contentsOfDirectory(at: relevanceFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            for file in relFiles where file.pathExtension == "chrono-relevance" {
-                let widgetKind = file.deletingPathExtension().lastPathComponent
-                let desc = descriptorByKind[widgetKind]
-                let attrs = try? fm.attributesOfItem(atPath: file.path)
-                itemsByKind[widgetKind, default: []].append(ChronoDiscoveredItem(
-                    fileURL: file,
-                    artifactKind: .relevance,
-                    widgetKind: widgetKind,
-                    extensionBundleIdentifier: extensionBundleID ?? desc?.cleanBundleIdentifier,
-                    displayName: desc?.displayName,
-                    metrics: ChronoFilenameMetrics(),
-                    fileSize: (attrs?[.size] as? Int64) ?? 0,
-                    modificationDate: attrs?[.modificationDate] as? Date,
-                    pairedSnapshotURLs: snapshotsByKind[widgetKind] ?? []
-                ))
-            }
-        }
+    private static func children(of root: URL, matching key: URLResourceKey) -> [URL] {
+        let children = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [key], options: [.skipsHiddenFiles]
+        )
+        return children?.filter { (try? $0.resourceValues(forKeys: [key]).allValues[key] as? Bool) == true } ?? []
     }
 
     private static func readContainerBundleID(at containerURL: URL) -> String? {

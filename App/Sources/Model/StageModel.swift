@@ -1,6 +1,7 @@
 import AppKit
 import ChronoExplorerCore
 import ChronoOpenSwiftUIRenderer
+import ChronoWidgetAccess
 import Observation
 
 // MARK: - StageModel
@@ -11,6 +12,8 @@ import Observation
 final class StageModel {
     enum Content {
         case empty
+        case loading
+        case accessRequired
         case archive(LoadedArchive)
         case propertyList(PlistValue)
         case snapshot(NSImage)
@@ -113,7 +116,15 @@ final class StageModel {
 
     // MARK: Loading
 
-    func load(_ item: ChronoDiscoveredItem) {
+    @ObservationIgnored private var pendingRead: Task<Void, Never>?
+
+    var deniedFile: URL? {
+        guard case .accessRequired = content else { return nil }
+        return item?.fileURL
+    }
+
+    func load(_ item: ChronoDiscoveredItem, useReader: Bool = false) {
+        pendingRead?.cancel()
         self.item = item
         stateIndex = 0
         hitRegions = []
@@ -124,10 +135,42 @@ final class StageModel {
         darkAppearanceOverride = nil
         snapshotID = nil
         attachmentIndex = nil
+        if useReader && WidgetReader().contains(item.fileURL) {
+            content = .loading
+            pendingRead = Task { [weak self] in
+                let request = WidgetRequest.read(item.fileURL, snapshots: item.pairedSnapshotURLs)
+                do {
+                    let reply = try await WidgetReaderApp.send(request)
+                    guard let self, !Task.isCancelled else { return }
+                    switch reply {
+                    case .file(let file):
+                        finishLoading(item, file: file)
+                    case .denied:
+                        finishLoading(item)
+                    case .unavailable(let reason):
+                        content = .failed(reason)
+                    default:
+                        content = .failed("Unexpected response from ChronoExplorer Reader.")
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.finishLoading(item)
+                }
+            }
+        } else {
+            finishLoading(item)
+        }
+    }
+
+    private func finishLoading(_ item: ChronoDiscoveredItem, file: WidgetFile? = nil) {
         do {
-            content = try Self.content(of: item)
+            content = try Self.content(of: item, file: file)
         } catch {
-            content = .failed(error.localizedDescription)
+            if ChronoDiscoveryService.isPermissionError(error), WidgetReader().contains(item.fileURL) {
+                content = .accessRequired
+            } else {
+                content = .failed(error.localizedDescription)
+            }
         }
         guard let archive else { return }
         attachmentIndex = archive.binary.metadata.dataAttachment
@@ -141,38 +184,50 @@ final class StageModel {
         }
     }
 
-    private static func content(of item: ChronoDiscoveredItem) throws -> Content {
+    private static func content(of item: ChronoDiscoveredItem, file: WidgetFile?) throws -> Content {
         let url = item.fileURL
+        // Decode the returned bytes in the main app. Reopening their URL here
+        // would lose access to a file that only the Reader is allowed to read.
+        let data = try file?.data ?? Data(contentsOf: url, options: [.mappedIfSafe])
+        func propertyList() throws -> Content {
+            .propertyList(try KeyedArchiveInspector.decodePlist(from: data, resolveKeyedArchives: true))
+        }
         switch url.pathExtension.lowercased() {
         case "snapshot":
-            guard let snapshot = snapshot(at: url) else {
+            guard let image = snapshot(at: url, data: data) else {
                 throw CocoaError(.fileReadCorruptFile, userInfo: [NSURLErrorKey: url])
             }
-            return .snapshot(snapshot.image)
+            return .snapshot(image.image)
         case "chrono-relevance", "plist":
-            return .propertyList(try propertyList(at: url))
+            return try propertyList()
         default:
             do {
-                let session = try ChronoArchiveSession(contentsOf: url)
+                let session = try ChronoArchiveSession(data: data, fileURL: url)
+                let snapshots = item.pairedSnapshotURLs.compactMap { url -> Snapshot? in
+                    if let file, file.snapshots[url] == nil { return nil }
+                    return snapshot(at: url, data: file?.snapshots[url])
+                }
                 return .archive(LoadedArchive(
                     session: session,
-                    snapshots: item.pairedSnapshotURLs.compactMap(snapshot(at:)),
+                    snapshots: snapshots,
                     audit: ChronoArchiveAuditor.audit(archive: session.binaryArchive)
                 ))
             } catch {
                 // Some chronod files keep an archive extension but contain a plain property list.
-                guard let plist = try? propertyList(at: url) else { throw error }
-                return .propertyList(plist)
+                guard let plist = try? propertyList() else { throw error }
+                return plist
             }
         }
     }
 
-    private static func propertyList(at url: URL) throws -> PlistValue {
-        try KeyedArchiveInspector.decodePlist(from: Data(contentsOf: url), resolveKeyedArchives: true)
-    }
-
-    private static func snapshot(at url: URL) -> Snapshot? {
-        guard let info = ChronoSnapshotBitmapLoader.loadSnapshot(at: url) else { return nil }
+    private static func snapshot(at url: URL, data: Data?) -> Snapshot? {
+        let image: ChronoSnapshotBitmapLoader.SnapshotInfo?
+        if let data {
+            image = ChronoSnapshotBitmapLoader.loadSnapshot(data: data, at: url)
+        } else {
+            image = ChronoSnapshotBitmapLoader.loadSnapshot(at: url)
+        }
+        guard let info = image else { return nil }
         let size = ChronoFilenameMetrics.parse(filename: url.lastPathComponent).size
             ?? CGSize(width: info.pixelWidth, height: info.pixelHeight)
         return Snapshot(url: url, image: NSImage(cgImage: info.cgImage, size: size))
