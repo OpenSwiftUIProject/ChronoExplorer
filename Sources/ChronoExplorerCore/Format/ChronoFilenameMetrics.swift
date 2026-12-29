@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - ChronoFilenameMetrics
 
-public struct ChronoFilenameMetrics: Sendable, Equatable {
+public struct ChronoFilenameMetrics: Sendable, Equatable, Codable {
     public var family: String?
     public var identifierComponent: String?
     public var size: CGSize?

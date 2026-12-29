@@ -9,11 +9,14 @@ struct ExplorerCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("Open…") { model.presentOpenPanel() }
                 .keyboardShortcut("o")
-            Button("Rescan Simulators") {
-                Task { await model.library.scan() }
+            Button("Import from iPhone…") { model.isImportPresented = true }
+                .disabled(!model.library.canImport || model.isImportPresented)
+            Button("Widget Access…") { model.showWidgetAccess() }
+            Button("Rescan Sources") {
+                Task { await model.library.scan(model.library.scope) }
             }
             .keyboardShortcut("r")
-            .disabled(model.library.isScanning)
+            .disabled(model.library.isScanning || model.isImportPresented)
         }
 
         CommandGroup(after: .saveItem) {

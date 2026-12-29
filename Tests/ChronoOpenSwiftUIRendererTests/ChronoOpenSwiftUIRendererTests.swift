@@ -1,3 +1,4 @@
+import ChronoArchiveCore
 import ChronoExplorerCore
 import ChronoOpenSwiftUIRenderer
 import ChronoSampleArchives
@@ -65,6 +66,45 @@ struct ChronoOpenSwiftUIRendererTests {
             session.updateHostedNSView(view, configuration: .init(stateIndex: 1, isDarkAppearance: true))
             view.layoutSubtreeIfNeeded()
         }
+    }
+
+    @Test("Foreign accessibility actions stay in the original archive but are inert during playback")
+    func accessibilityActionPlayback() throws {
+        let actions: [[String: Any]] = [
+            ["kind": "foreign", "intent": ["lnAction": Data([0xFF])]],
+            ["kind": "preserved"],
+        ]
+        let factories = [["attachment": ["actions": actions]]]
+        let payload = try PropertyListSerialization.data(fromPropertyList: factories, format: .binary, options: 0)
+        let writer = ChronoArchiveWriter()
+        writer.addAttachment(payload, deduplicate: false)
+        // State → display list → item → effect → value → view factory.
+        let state = ChronoProtobufEncoder.encode { state in
+            state.messageField(2) { list in
+                list.messageField(1) { item in
+                    item.messageField(2) { effect in
+                        effect.messageField(1) { value in
+                            value.messageField(12) {
+                                $0.stringField(1, "SwiftUI.ArchivableAccessibilityViewModifier")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let slot = writer.addAttachment(state)
+        let metadata = ChronoArchiveMetadata(stateAttachments: [slot])
+        writer.addAttachment(try JSONEncoder().encode(metadata))
+        let original = writer.finalize()
+        let playback = ChronoCompatibilityDecoders.normalizeArchiveForPlayback(original)
+        let reader = try ChronoArchiveReader(data: playback)
+        #expect(try reader.decodeMetadata() == metadata)
+        let copy = try reader.attachmentData(at: 0)
+        let plist = try #require(try PropertyListSerialization.propertyList(from: copy, format: nil) as? [[String: Any]])
+        let attachment = try #require(plist.first?["attachment"] as? [String: Any])
+        let retained = try #require(attachment["actions"] as? [[String: String]])
+        #expect(retained == [["kind": "preserved"]])
+        #expect(try ChronoArchiveReader(data: original).attachmentData(at: 0) == payload)
     }
 
     @Test("Decodes and renders real Simulator .chrono-timeline archives when available")

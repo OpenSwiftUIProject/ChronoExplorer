@@ -13,6 +13,8 @@ struct ChronoExplorerCLI: AsyncParsableCommand {
         version: "0.0.2",
         subcommands: [
             DiscoverCommand.self,
+            DevicesCommand.self,
+            ImportDeviceCommand.self,
             InspectCommand.self,
             AuditCommand.self,
             AttachmentsCommand.self,
@@ -23,29 +25,77 @@ struct ChronoExplorerCLI: AsyncParsableCommand {
     )
 }
 
+extension ChronoDiscoveryScope: ExpressibleByArgument {}
+
+struct SourceOptions: ParsableArguments {
+    @Option(help: "Scan this Mac (mac), Continuity caches (iphone), imported iPhone archives (device), or Simulators (simulator).")
+    var source: ChronoDiscoveryScope = .all
+
+    @Option(name: .shortAndLong, help: "Match widget kind, display name, or extension bundle identifier.")
+    var filter: String?
+
+    func groups() throws -> [ChronoSourceGroup] {
+        let groups: [ChronoSourceGroup]
+        if source == .iphone {
+            let scan = ChronoDiscoveryService.discoverHostSources(.iphone)
+            if let error = scan.continuityError {
+                throw ValidationError("Cannot read the Mac’s iPhone widget cache. \(error)")
+            }
+            groups = scan.groups
+        } else {
+            groups = ChronoDiscoveryService.discover(source)
+        }
+        guard let filter, !filter.isEmpty else { return groups }
+        return groups.compactMap { group in
+            var group = group
+            group.widgetGroups = group.widgetGroups.filter { widget in
+                [widget.widgetKind, widget.displayName, widget.extensionBundleIdentifier]
+                    .contains { $0?.localizedCaseInsensitiveContains(filter) == true }
+            }
+            return group.widgetGroups.isEmpty ? nil : group
+        }
+    }
+}
+
 // MARK: - discover
 
 struct DiscoverCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "discover",
-        abstract: "Auto-discover Chrono containers, SQLite descriptors, and widget archives across Simulators and macOS."
+        abstract: "Discover archives on this Mac, from iPhone, and in Simulators."
     )
 
-    @Option(name: .shortAndLong, help: "Filter widget kinds or bundle identifiers by case-insensitive substring.")
-    var filter: String?
+    @OptionGroup var selection: SourceOptions
 
     @Flag(name: .long, help: "Emit JSON summary output.")
     var json: Bool = false
 
-    func run() throws {
-        let groups = ChronoDiscoveryService.discoverAll()
-        let needle = filter?.lowercased()
+    @Option(help: "Copy matching --source iphone archives into a new remoteArchives folder at this destination.")
+    var export: String?
 
+    func run() throws {
+        if export != nil && selection.source != .iphone {
+            throw ValidationError("--export requires --source iphone.")
+        }
+        var groups = try selection.groups()
+        if let export {
+            guard !groups.isEmpty else { throw ValidationError("No matching iPhone widgets to export.") }
+            let folder = try ChronoContinuityArchives.export(
+                groups, to: URL(fileURLWithPath: (export as NSString).expandingTildeInPath, isDirectory: true)
+            )
+            groups = try ChronoContinuityArchives.read(at: folder, opened: true)
+            if !json { print("Open this folder in ChronoExplorer: \(folder.path)") }
+        }
+        try Self.printGroups(groups, json: json)
+    }
+
+    static func printGroups(_ groups: [ChronoSourceGroup], json: Bool) throws {
         if json {
             struct JSONSource: Codable {
                 var id: String
                 var name: String
                 var subtitle: String
+                var source: String?
                 var descriptorCount: Int
                 var widgets: [JSONWidget]
             }
@@ -57,12 +107,8 @@ struct DiscoverCommand: ParsableCommand {
                 var files: [String]
             }
 
-            let payload: [JSONSource] = groups.compactMap { group in
-                let widgets: [JSONWidget] = group.widgetGroups.compactMap { wg in
-                    if let needle {
-                        let hay = "\(wg.widgetKind) \(wg.displayName ?? "") \(wg.extensionBundleIdentifier ?? "")".lowercased()
-                        if !hay.contains(needle) { return nil }
-                    }
+            let payload: [JSONSource] = groups.map { group in
+                let widgets: [JSONWidget] = group.widgetGroups.map { wg in
                     return JSONWidget(
                         kind: wg.widgetKind,
                         displayName: wg.displayName,
@@ -71,11 +117,11 @@ struct DiscoverCommand: ParsableCommand {
                         files: wg.items.map(\.fileURL.path)
                     )
                 }
-                if needle != nil && widgets.isEmpty { return nil }
                 return JSONSource(
                     id: group.id,
                     name: group.name,
                     subtitle: group.subtitle,
+                    source: group.sourceType.scope?.rawValue,
                     descriptorCount: group.databaseSummary?.descriptors.count ?? 0,
                     widgets: widgets
                 )
@@ -88,19 +134,13 @@ struct DiscoverCommand: ParsableCommand {
         }
 
         if groups.isEmpty {
-            print("No Simulator or local macOS Chrono containers found.")
+            print("No matching Chrono archives found.")
             return
         }
 
         var totalFiles = 0
         for group in groups {
-            let matchingWidgets = group.widgetGroups.filter { wg in
-                guard let needle else { return true }
-                let hay = "\(wg.widgetKind) \(wg.displayName ?? "") \(wg.extensionBundleIdentifier ?? "")".lowercased()
-                return hay.contains(needle)
-            }
-            if needle != nil && matchingWidgets.isEmpty { continue }
-
+            let matchingWidgets = group.widgetGroups
             let groupCount = matchingWidgets.reduce(0) { $0 + $1.items.count }
             totalFiles += groupCount
             print("[\(group.name)] \(group.subtitle) — \(matchingWidgets.count) widget kinds, \(groupCount) artifacts")
@@ -327,11 +367,10 @@ struct AuditCommand: AsyncParsableCommand {
         abstract: "Audit a Widget (.chrono-timeline) or Live Activity (.activity-archive) for HIG tap targets, 30 MB Jetsam budget, privacy redaction, and multi-surface coverage."
     )
 
-    @Argument(help: "Path to an archive file (optional when --filter is used to auto-discover from Simulator).")
+    @Argument(help: "Path to an archive file (optional with --filter).")
     var path: String?
 
-    @Option(name: .shortAndLong, help: "Auto-select the richest Simulator Widget or Live Activity archive matching this substring.")
-    var filter: String?
+    @OptionGroup var selection: SourceOptions
 
     @Option(name: .long, help: "Render and export all matrix variant PNGs + audit.json into this directory.")
     var matrixDir: String?
@@ -433,18 +472,13 @@ struct AuditCommand: AsyncParsableCommand {
             }
             return url
         }
-        guard let filter, !filter.isEmpty else {
-            throw ValidationError("Provide an archive <path> or --filter <substring> to auto-discover from Simulators.")
+        guard let filter = selection.filter, !filter.isEmpty else {
+            throw ValidationError("Provide an archive <path> or --filter <substring>.")
         }
-        let needle = filter.lowercased()
-        let candidates = ChronoDiscoveryService.discoverAll()
+        let candidates = try selection.groups()
             .flatMap(\.widgetGroups)
-            .filter { wg in
-                let hay = "\(wg.widgetKind) \(wg.displayName ?? "") \(wg.extensionBundleIdentifier ?? "")".lowercased()
-                return hay.contains(needle)
-            }
             .flatMap(\.items)
-            .filter { $0.artifactKind == .timeline || $0.artifactKind == .liveActivity || $0.artifactKind == .placeholder }
+            .filter { [.timeline, .liveActivity, .snapshotArchive, .placeholder].contains($0.artifactKind) }
             .sorted { lhs, rhs in
                 if lhs.artifactKind.sortRank != rhs.artifactKind.sortRank {
                     return lhs.artifactKind.sortRank < rhs.artifactKind.sortRank
@@ -453,7 +487,7 @@ struct AuditCommand: AsyncParsableCommand {
             }
 
         guard let best = candidates.first else {
-            throw ValidationError("No Simulator Widget or Live Activity archive matched --filter '\(filter)'.")
+            throw ValidationError("No Widget or Live Activity archive matched --filter '\(filter)'.")
         }
         return best.fileURL
     }

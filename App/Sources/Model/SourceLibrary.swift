@@ -1,5 +1,6 @@
 import ChronoExplorerCore
 import ChronoSampleArchives
+import ChronoWidgetAccess
 import Foundation
 import Observation
 
@@ -29,16 +30,34 @@ final class SourceLibrary {
         }
     }
 
+    var scope: ChronoDiscoveryScope = .all
     var searchText = ""
     var filter: Filter = .all
-    private(set) var isScanning = false
+
+    private let sourceOrder: [ChronoDiscoveryScope] = [.device, .mac, .iphone, .simulator]
+    private var scanning: [ChronoDiscoveryScope: UUID] = [:]
+    private var deniedSources: Set<ChronoDiscoveryScope> = []
+    private(set) var useReader = WidgetReaderApp.url != nil && UserDefaults.standard.bool(forKey: "useWidgetReader")
+
+    var needsWidgetAccess: Bool {
+        scope == .all ? !deniedSources.isEmpty : deniedSources.contains(scope)
+    }
+    private var sources: [ChronoDiscoveryScope: [ChronoSourceGroup]] = [:]
+    private var discoveredGroups: [ChronoSourceGroup] {
+        sourceOrder.flatMap { sources[$0] ?? [] }
+    }
+    var isScanning: Bool { scope == .all ? !scanning.isEmpty : scanning[scope] != nil }
+    var canImport: Bool { scanning[.device] == nil }
+
     private(set) var samples: [ChronoDiscoveredItem] = []
     private(set) var openedItems: [ChronoDiscoveredItem] = []
-    private(set) var discoveredGroups: [ChronoSourceGroup] = []
+    private(set) var continuityError: String?
+    private var openedPhoneGroups: [ChronoSourceGroup] = []
 
     var visibleGroups: [ChronoSourceGroup] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return allGroups.compactMap { group in
+            guard scope == .all || group.sourceType.scope == scope else { return nil }
             var group = group
             group.widgetGroups = group.widgetGroups.compactMap { widget in
                 var widget = widget
@@ -53,7 +72,7 @@ final class SourceLibrary {
 
     func database(containing item: ChronoDiscoveredItem) -> ChronoDatabaseSummary? {
         discoveredGroups.first { group in
-            group.widgetGroups.contains { $0.items.contains(item) }
+            group.widgetGroups.contains { $0.items.contains { $0.id == item.id } }
         }?.databaseSummary
     }
 
@@ -73,13 +92,66 @@ final class SourceLibrary {
         samples = items
     }
 
-    func scan() async {
-        guard !isScanning else { return }
-        isScanning = true
-        defer { isScanning = false }
-        discoveredGroups = await Task.detached(priority: .userInitiated) {
-            ChronoDiscoveryService.discoverAll()
-        }.value
+    func scan(_ target: ChronoDiscoveryScope = .all) async {
+        let pending = (target == .all ? sourceOrder : [target]).filter { scanning[$0] == nil }
+        await scan(sources: pending)
+    }
+
+    func enableReader() async {
+        useReader = true
+        UserDefaults.standard.set(true, forKey: "useWidgetReader")
+        // Supersede direct scans that may still be waiting on macOS privacy decisions.
+        await scan(sources: [.mac, .iphone])
+    }
+
+    private func scan(sources pending: [ChronoDiscoveryScope]) async {
+        let generation = UUID()
+        for source in pending { scanning[source] = generation }
+        let throughReader = useReader
+        typealias Scan = ChronoDiscoveryService.HostScan
+        await withTaskGroup(of: (ChronoDiscoveryScope, Scan).self) { tasks in
+            for source in pending {
+                tasks.addTask(priority: source == .simulator ? .utility : .userInitiated) {
+                    if source == .simulator {
+                        return (source, Scan(groups: ChronoDiscoveryService.discoverSimulators()))
+                    }
+                    if throughReader && (source == .iphone || source == .mac) {
+                        let request: WidgetRequest = source == .mac ? .indexMac : .indexContinuity
+                        if case .index(let scan) = try? await WidgetReaderApp.send(request) {
+                            return (source, scan)
+                        }
+                    }
+                    return (source, ChronoDiscoveryService.discoverHostSources(source))
+                }
+            }
+            for await (source, scan) in tasks where scanning[source] == generation {
+                if source == .iphone { continuityError = scan.continuityError }
+                if scan.accessDenied { deniedSources.insert(source) }
+                else { deniedSources.remove(source) }
+                sources[source] = scan.groups
+                scanning[source] = nil
+            }
+        }
+    }
+
+    func showImport(_ group: ChronoSourceGroup) {
+        sources[.device]?.removeAll { $0.id == group.id }
+        sources[.device, default: []].insert(group, at: 0)
+        filter = .all
+        searchText = ""
+        scope = .device
+    }
+
+    func openPhoneFolder(_ url: URL) throws -> ChronoDiscoveredItem? {
+        let groups = try ChronoContinuityArchives.read(at: url, opened: true)
+        guard !groups.isEmpty else { return nil }
+        let ids = Set(groups.map(\.id))
+        openedPhoneGroups.removeAll { ids.contains($0.id) }
+        openedPhoneGroups.insert(contentsOf: groups, at: 0)
+        filter = .all
+        searchText = ""
+        scope = .iphone
+        return groups.first?.widgetGroups.first?.items.first
     }
 
     /// Adds files, or the archives inside folders, and returns the first one.
@@ -92,6 +164,7 @@ final class SourceLibrary {
         }
         // A folder and a file inside it can be opened together, so skip repeats within `items` too.
         var seen = Set(openedItems.map(Self.resolvedPath))
+        if !items.isEmpty { scope = .all }
         openedItems.insert(contentsOf: items.filter { seen.insert(Self.resolvedPath($0)).inserted }, at: 0)
         guard let first = items.first.map(Self.resolvedPath) else { return nil }
         return openedItems.first { Self.resolvedPath($0) == first }
@@ -106,7 +179,7 @@ final class SourceLibrary {
         [
             Self.group(id: "opened", name: "Opened", type: .customSelection, items: openedItems),
             Self.group(id: "samples", name: "Samples", type: .samples, items: samples),
-        ].compactMap { $0 } + discoveredGroups
+        ].compactMap { $0 } + openedPhoneGroups + discoveredGroups
     }
 
     private static func group(

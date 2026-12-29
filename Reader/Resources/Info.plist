@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>ChronoExplorer Reader</string>
+    <key>CFBundleIconFile</key>
+    <string>Reader.icns</string>
+    <key>CFBundleExecutable</key>
+    <string>ChronoExplorerReader</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.openswiftuiproject.openswiftui.chronoexplorer.reader</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>ChronoExplorer Reader</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.0.2</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSAppDataUsageDescription</key>
+    <string>Read the widget archives you choose in ChronoExplorer.</string>
+</dict>
+</plist>

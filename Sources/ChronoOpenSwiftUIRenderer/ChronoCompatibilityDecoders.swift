@@ -50,13 +50,49 @@ public enum ChronoCompatibilityDecoders {
         CompatPassthroughModifier.registerDecoder()
     }
 
-    /// Normalizes cross-module `SwiftUI.*` and `WidgetKit.*` archivable factory identifiers in `archiveData`
-    /// so unmodified `OpenSwiftUI` `main` (`#1334`) decodes and hosts every state cleanly.
+    /// Prepare a playback copy. The inspector continues to read the original archive.
     public static func normalizeArchiveForPlayback(_ archiveData: Data) -> Data {
         registerAllIfNeeded()
-        return (try? ChronoArchiveFactoryNormalizer.rewriteFactoryIdentifiers(in: archiveData) { rawID, role in
-            mapFactoryIdentifier(rawID, role: role)
+        var hasAccessibilityActions = false
+        let normalized = (try? ChronoArchiveFactoryNormalizer.rewriteFactoryIdentifiers(in: archiveData) { rawID, role in
+            if rawID == "SwiftUI.ArchivableAccessibilityViewModifier" {
+                hasAccessibilityActions = true
+            }
+            return mapFactoryIdentifier(rawID, role: role)
         }) ?? archiveData
+        guard hasAccessibilityActions, normalized.range(of: Data("lnAction".utf8)) != nil else {
+            return normalized
+        }
+        return (try? removingAccessibilityIntents(from: normalized)) ?? normalized
+    }
+
+    // Accessibility factories store their actions separately from the button
+    // modifier. Keep their labels, non-intent actions and attachment indices.
+    private static func removingAccessibilityIntents(from archive: Data) throws -> Data {
+        let reader = try ChronoArchiveReader(data: archive)
+        let writer = ChronoArchiveWriter()
+        for entry in reader.entries {
+            var payload = try reader.attachmentData(at: entry.index)
+            if payload.starts(with: "bplist".utf8), payload.range(of: Data("lnAction".utf8)) != nil,
+               var factories = try? PropertyListSerialization.propertyList(from: payload, format: nil) as? [[String: Any]] {
+                var changed = false
+                for index in factories.indices {
+                    guard var attachment = factories[index]["attachment"] as? [String: Any],
+                          let actions = attachment["actions"] as? [[String: Any]] else { continue }
+                    let retained = actions.filter { ($0["intent"] as? [String: Any])?["lnAction"] == nil }
+                    if retained.count < actions.count {
+                        attachment["actions"] = retained
+                        factories[index]["attachment"] = attachment
+                        changed = true
+                    }
+                }
+                if changed {
+                    payload = try PropertyListSerialization.data(fromPropertyList: factories, format: .binary, options: 0)
+                }
+            }
+            writer.addAttachment(payload, deduplicate: false)
+        }
+        return writer.finalize()
     }
 
     private static func mapFactoryIdentifier(
@@ -65,6 +101,13 @@ public enum ChronoCompatibilityDecoders {
     ) -> String {
         if rawID.hasPrefix("OpenSwiftUI.") || rawID.hasPrefix("OpenSwiftUICore.") {
             return rawID
+        }
+        // A foreign App Intent carries an LNAction object graph from the
+        // originating app. Preview its content without instantiating the
+        // action. The inspector and hit map still read the original bytes.
+        if rawID == "SwiftUI.ArchivableButtonAppIntentModifier" ||
+            rawID == "SwiftUI.ArchivableToggleAppIntentModifier" {
+            return passthroughModifierID
         }
         if rawID.hasPrefix("SwiftUI.") {
             let suffix = String(rawID.dropFirst("SwiftUI.".count))

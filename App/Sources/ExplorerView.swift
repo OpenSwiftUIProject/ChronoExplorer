@@ -22,6 +22,9 @@ struct ExplorerView: View {
             model.open(urls)
             return !urls.isEmpty
         }
+        .sheet(isPresented: $model.isImportPresented) {
+            DeviceImportView(onImport: model.showImport)
+        }
         .alert(
             "Something Went Wrong",
             isPresented: Binding(
